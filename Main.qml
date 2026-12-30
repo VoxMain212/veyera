@@ -94,7 +94,7 @@ ApplicationWindow {
                         color: "#131317"
                     }
                     padding: 14
-                    text: "Область проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
+                    text: "Область проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
                 }
             }
             Btn {
@@ -503,7 +503,7 @@ ApplicationWindow {
             visible: page === 0
             property var last: s.reports[0]
             heading: last ? last.title + "   ·   " + last.status : "Проверок пока нет"
-            detail: last ? last.date + "     /     Файлов: " + last.count + "     /     Предупреждений: " + last.errors : "Результат появится здесь"
+            detail: last ? last.date + "     /     Файлов: " + last.count + "     /     Предупреждений: " + (last.errors + (last.skipped || 0)) : "Результат появится здесь"
             button: last ? "Отчёт" : ""
             onTapped: details(0)
         }
@@ -716,7 +716,7 @@ ApplicationWindow {
                         required property var modelData
                         required property int index
                         heading: modelData.title + "   ·   " + modelData.status
-                        detail: modelData.date + "    /    Файлов: " + modelData.count + "    /    Предупреждений: " + modelData.errors
+                        detail: modelData.date + "    /    Файлов: " + modelData.count + "    /    Предупреждений: " + (modelData.errors + (modelData.skipped || 0))
                         button: "Отчёт"
                         onTapped: details(index)
                     }

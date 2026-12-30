@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import engine
 
@@ -33,6 +34,27 @@ class TestReports(unittest.TestCase):
         self.assertIn("--max-scantime=1800000", retry)
         self.assertIn("--alert-exceeds-max=yes", retry)
         self.assertNotIn("--remove", retry)
+
+    def test_closed_service_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            private = root / ("systemd-private-" + "0" * 32 + "-test.service-X1")
+            private.mkdir()
+            ordinary = root / "public"
+            ordinary.mkdir()
+            self.assertEqual(engine.private_tmp_dirs(root), [])
+            with patch("engine.os.access", return_value=False):
+                self.assertEqual(engine.private_tmp_dirs(root), [str(private)])
+            self.assertNotIn(str(ordinary), engine.private_tmp_dirs(root))
+
+    def test_unavailable_is_reported_once(self):
+        row = {"errors": 0, "count": 3, "hits": [], "warnings": []}
+        engine.update(row, "/tmp/example: Can't open directory.")
+        engine.update(row, "Total errors: 1")
+        self.assertEqual(row["unavailable"], ["/tmp/example"])
+        self.assertEqual(row["skipped"], 1)
+        self.assertEqual(row["errors"], 0)
+        self.assertEqual(engine.verdict(row, 2), "Проверено частично")
 
     def test_crash_and_cancel(self):
         row = {"count": 1, "errors": 0, "hits": []}

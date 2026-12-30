@@ -92,7 +92,24 @@ def targets(mode, paths):
     return paths
 
 
-def arguments(paths, mode="full"):
+def private_tmp_dirs(folder=Path("/tmp")):
+    """Only skip private service directories this user cannot enter."""
+    try:
+        return sorted(
+            str(p)
+            for p in folder.iterdir()
+            if re.fullmatch(
+                "systemd-private-[a-f0-9]{32}-[A-Za-z0-9_.@:-]+-[a-zA-Z0-9]+", p.name
+            )
+            and not p.is_symlink()
+            and p.is_dir()
+            and not os.access(p, os.R_OK | os.X_OK)
+        )[:128]
+    except OSError:
+        return []
+
+
+def arguments(paths, mode="full", excluded=()):
     return [
         "/usr/bin/clamscan",
         "--recursive",
@@ -110,6 +127,7 @@ def arguments(paths, mode="full"):
             else "--exclude-dir=^/(proc|sys|dev|run|mnt|media|[.]snapshots)(/|$)"
         ),
         "--exclude-dir=^" + re.escape(str(ROOT)) + "(/|$)",
+        *["--exclude-dir=^" + re.escape(item) + "(/|$)" for item in excluded],
         "--",
         *paths,
     ]
@@ -191,8 +209,15 @@ def update(row, line):
         row["count"] += 1
     elif line.startswith("Scanned files:") and line[14:].strip().isdigit():
         row["count"] = int(line[14:])
+    elif line.endswith(
+        (": Can't open directory.", ": Can't access file", ": Can't access file.")
+    ):
+        row["skipped"] = row.get("skipped", 0) + 1
+        if len(row.setdefault("unavailable", [])) < 30:
+            row["unavailable"].append(line.rsplit(": ", 1)[0])
     elif line.startswith("Total errors:") and line.split(":")[-1].strip().isdigit():
-        row["errors"] = max(row["errors"], int(line.split(":")[-1]))
+        row["engine_errors"] = int(line.split(":")[-1])
+        row["errors"] = max(row["errors"], row["engine_errors"] - row.get("skipped", 0))
     elif line.endswith(": Virus(es) detected ERROR") and (
         line.removesuffix(": Virus(es) detected ERROR") == row.get("last_limit")
         or any(line == h["path"] + ": Virus(es) detected ERROR" for h in row["hits"])
@@ -211,9 +236,16 @@ def verdict(row, rc, stopped=False):
         return "Остановлено"
     if row["hits"]:
         return "Обнаружения"
-    if rc not in (0, 1, 2) or (rc and not row["errors"]):
+    if (
+        rc not in (0, 1, 2)
+        or rc == 1
+        and not row.get("last_limit")
+        and not row.get("retry")
+        or rc == 2
+        and not (row["errors"] or row.get("skipped"))
+    ):
         return "Ошибка сканера"
-    if row["errors"]:
+    if row["errors"] or row.get("skipped"):
         return "Проверено частично" if row["count"] else "Не удалось проверить"
     if not row["count"]:
         return "Нет файлов для проверки"
@@ -273,6 +305,7 @@ def run(mode, paths):
     start = time.monotonic()
     key = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     row = dict(
+        excluded=private_tmp_dirs() if mode in ("full", "quick") else [],
         started=time.time(),
         key=key,
         date=dt.datetime.now().strftime("%d.%m.%Y  %H:%M"),
@@ -300,7 +333,7 @@ def run(mode, paths):
     try:
         while power.GAME.exists():
             time.sleep(1)
-        cmd = arguments(paths, mode)
+        cmd = arguments(paths, mode, row["excluded"])
         if Path("/usr/bin/stdbuf").is_file():
             cmd = ["/usr/bin/stdbuf", "-oL", *cmd]
         proc = sp.Popen(

@@ -1,0 +1,265 @@
+from PySide6.QtQuick import QQuickWindow
+import os, sys, subprocess as sp, datetime as dt, time, re
+from pathlib import Path
+from PySide6.QtCore import QObject, Slot, Signal, Property, QUrl, QTimer
+from PySide6.QtGui import QGuiApplication, QIcon, QDesktopServices
+from PySide6.QtQml import QQmlApplicationEngine
+import engine as e
+
+BASE = Path(__file__).resolve().parent
+
+
+def report():
+    files = sorted(e.LEGACY.glob("*-full.log"))
+    if not files:
+        return {}
+    f = files[-1]
+    with f.open("rb") as stream:
+        stream.seek(max(0, f.stat().st_size - 8192))
+        tail = stream.read().decode(errors="replace")
+
+    def number(tag):
+        m = re.search("^" + tag + r": (\d+)", tail, re.M)
+        return int(m[1]) if m else None
+
+    n = number("Infected files")
+    return dict(
+        title="Полная проверка · ClamView",
+        date=dt.datetime.fromtimestamp(f.stat().st_mtime).strftime("%d.%m.%Y  %H:%M"),
+        status="Нет сводки"
+        if n is None
+        else "Обнаружения"
+        if n
+        else "Есть пропуски"
+        if number("Total errors")
+        else "Угроз не найдено",
+        count=number("Scanned files") or 0,
+        log=str(f),
+        hits=[],
+        errors=number("Total errors") or 0,
+    )
+
+
+def enabled(unit):
+    return (
+        sp.run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0
+    )
+
+
+def schedule(hour):
+    folder = e.HOME / ".config/systemd/user"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = "veyra-quick"
+    if hour < 0:
+        res = e.ctl("disable", "--now", name + ".timer")
+        if res.returncode:
+            raise RuntimeError(res.stderr)
+        return
+    path = str(BASE / "engine.py")
+    if any(c in path for c in '"%$\\\n'):
+        raise ValueError("Установите Veyra в каталог без спецсимволов")
+    (folder / (name + ".service")).write_text(
+        f'[Unit]\nDescription=Veyra quick scan\n[Service]\nType=oneshot\nIOSchedulingClass=idle\nExecStart=/usr/bin/python3 "{path}" quick\n'
+    )
+    (folder / (name + ".timer")).write_text(
+        f"[Unit]\nDescription=Veyra daily scan\n[Timer]\nOnCalendar=*-*-* {hour:02}:00:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n"
+    )
+    for args in [
+        ("daemon-reload",),
+        ("enable", name + ".timer"),
+        ("restart", name + ".timer"),
+    ]:
+        res = e.ctl(*args)
+        if res.returncode:
+            raise RuntimeError(res.stderr)
+    e.write(e.ROOT / "hour.json", hour)
+
+
+class Backend(QObject):
+    changed = Signal()
+    message = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.data = {}
+        self.last = 0
+        self.refresh()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(2500)
+
+    @Property("QVariantMap", notify=changed)
+    def state(self):
+        return self.data
+
+    @Slot()
+    def refresh(self):
+        try:
+            if time.monotonic() - self.last > 45 or not self.data:
+                self.last = time.monotonic()
+                self.auto = enabled("clamav-freshclam.service")
+                self.hour = (
+                    e.read(e.ROOT / "hour.json", 0)
+                    if e.ctl("is-active", "--quiet", "veyra-quick.timer").returncode
+                    == 0
+                    else -1
+                )
+                self.ver = "Нет ClamAV"
+                self.db = "Нет баз"
+                self.valid = False
+                if Path("/usr/bin/clamscan").exists():
+                    v = (
+                        sp.check_output(
+                            ["/usr/bin/clamscan", "--version"],
+                            text=True,
+                            env=dict(os.environ, LC_ALL="C"),
+                            timeout=5,
+                        )
+                        .strip()
+                        .split("/")
+                    )
+                    self.ver = v[0]
+                    if len(v) > 2:
+                        stamp = dt.datetime.fromtimestamp(
+                            time.mktime(time.strptime(v[2], "%a %b %d %H:%M:%S %Y"))
+                        )
+                        self.db = stamp.strftime("%d.%m.%Y · %H:%M")
+                        self.valid = abs(
+                            (dt.datetime.now() - stamp).total_seconds()
+                        ) < 172800 and all(
+                            any(Path("/var/lib/clamav").glob(n + ".c[lv]d"))
+                            for n in ("main", "daily", "bytecode")
+                        )
+            legacy = e.legacy()
+            service = ""
+            if not legacy:
+                for unit in ("veyra-scan.service", "veyra-quick.service"):
+                    if e.ctl("is-active", "--quiet", unit).returncode == 0:
+                        service = unit
+                        break
+            running = legacy or bool(service)
+            self.service = service
+            current = e.read(e.CURRENT, {}) if service else {}
+            if (
+                not running
+                and self.data.get("busy") == False
+                and self.data.get("auto") == self.auto
+                and self.data.get("hour") == self.hour
+                and self.data.get("db") == self.db
+                and self.last + 4 < time.monotonic()
+            ):
+                return
+            self.records = []
+            for p in sorted(e.REPORTS.glob("*.json"), reverse=True)[:100]:
+                r = e.read(p)
+                if r:
+                    self.records.append(dict(r, log=str(p)))
+            old = report()
+            if old and not legacy:
+                self.records.append(old)
+            hits = []
+            for row in self.records:
+                for hit in row["hits"]:
+                    if hit not in hits:
+                        hits.append(hit)
+            vault = [
+                e.read(p) for p in e.VAULT.glob("*.json") if p.with_suffix("").exists()
+            ]
+            data = dict(
+                busy=running,
+                legacy=legacy,
+                version=self.ver,
+                db=self.db,
+                auto=self.auto,
+                hour=self.hour,
+                valid=self.valid,
+                reports=self.records,
+                hits=hits,
+                vault=[v for v in vault if v],
+                current=current,
+            )
+            if data != self.data:
+                self.data = data
+                self.changed.emit()
+            if hasattr(self, "timer"):
+                self.timer.setInterval(2500 if running else 15000)
+        except Exception as exc:
+            self.message.emit(str(exc))
+
+    @Slot(str, str)
+    def action(self, op, arg):
+        try:
+            if op in e.TITLES:
+                if self.data.get("busy"):
+                    raise ValueError("Уже идёт проверка")
+                paths = [QUrl(arg).toLocalFile()] if arg else []
+                e.targets(op, paths)
+                res = sp.run(
+                    [
+                        "systemd-run",
+                        "--user",
+                        "--collect",
+                        "--unit=veyra-scan",
+                        "--property=IOSchedulingClass=idle",
+                        "--property=TimeoutStopSec=15s",
+                        "--",
+                        "/usr/bin/python3",
+                        str(BASE / "engine.py"),
+                        op,
+                        *paths,
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                if res.returncode:
+                    raise RuntimeError(res.stderr)
+            elif op == "stop" and self.service:
+                e.ctl("stop", self.service)
+            elif op == "schedule":
+                schedule(int(arg))
+            elif op == "isolate":
+                e.isolate(self.data["hits"][int(arg)])
+            elif op == "restore":
+                e.restore(arg)
+            elif op == "report":
+                QDesktopServices.openUrl(
+                    QUrl.fromLocalFile(self.records[int(arg)]["log"])
+                )
+            elif op == "legacy":
+                logs = sorted(e.LEGACY.glob("*-full.log"))
+                if logs: QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs[-1])))
+            elif op == "logs":
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(e.REPORTS)))
+            elif op == "copy":
+                QGuiApplication.clipboard().setText(
+                    "sudo systemctl enable --now clamav-freshclam.service"
+                )
+                self.message.emit("Команда скопирована")
+            self.last = 0
+            self.refresh()
+        except Exception as exc:
+            self.message.emit(str(exc))
+
+
+if __name__ == "__main__":
+    import locale
+
+    locale.setlocale(locale.LC_TIME, "C")
+    e.setup()
+    app = QGuiApplication(sys.argv)
+    app.setDesktopFileName("io.github.VoxMain212.Veyra")
+    app.setWindowIcon(QIcon(str(BASE / "icons/logo.svg")))
+    ui = QQmlApplicationEngine()
+    api = Backend()
+    ui.rootContext().setContextProperty("api", api)
+    ui.load(str(BASE / "Main.qml"))
+    if not ui.rootObjects():
+        sys.exit(1)
+    if "--preview" in sys.argv:
+
+        def save():
+            QQuickWindow.grabWindow(ui.rootObjects()[0]).save(sys.argv[-1])
+            app.quit()
+
+        QTimer.singleShot(800, save)
+    sys.exit(app.exec())

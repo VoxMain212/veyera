@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="240" viewBox="0 0 360 240">
+<defs>
+<radialGradient id="glow"><stop stop-color="#35e4b7" stop-opacity=".26"/><stop offset="1" stop-color="#35e4b7" stop-opacity="0"/></radialGradient>
+<linearGradient id="shield" x2="1" y2="1"><stop stop-color="#64f2cb"/><stop offset="1" stop-color="#128c83"/></linearGradient>
+<linearGradient id="facet" x2=".2" y2="1"><stop stop-color="#87ffdb"/><stop offset="1" stop-color="#24b89b"/></linearGradient>
+</defs>
+<g transform="translate(184 120)">
+<circle r="173" fill="url(#glow)"/>
+<g fill="none" stroke="#62fbd8" stroke-opacity=".18"><circle r="74"/><circle r="98"/><circle r="126"/><circle r="154" stroke-dasharray="2 6"/><path d="M-170 0H170M0-120V120M-120-120 120 120M-120 120 120-120" stroke-opacity=".08"/></g>
+<g fill="#63ebca"><circle cx="-98" r="3"/><circle cx="87" cy="-45" r="4"/><circle cx="100" cy="76" r="2"/><circle cx="-98" cy="-79" r="2"/></g>
+<path d="M0-57 48-38V-9Q48 35 0 59Q-48 35-48-9V-38Z" fill="url(#shield)" stroke="#9affda" stroke-width="1.5"/>
+<path d="M0-56-47-37V-9Q-47 34 0 58Z" fill="url(#facet)"/>
+<path d="M-21-3-5 13 23-16" fill="none" stroke="#0c3839" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</g></svg>

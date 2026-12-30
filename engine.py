@@ -23,6 +23,7 @@ REPORTS = ROOT / "reports"
 CURRENT = ROOT / "current.json"
 LEGACY = HOME / ".local/state/clamview"
 TITLES = {
+    "retry": "Повторная проверка",
     "downloads": "Проверка загрузок",
     "quick": "Быстрая проверка",
     "full": "Полная проверка",
@@ -75,7 +76,7 @@ def targets(mode, paths):
             ".local/share/applications",
         ]
         return [str(HOME / p) for p in folders if (HOME / p).is_dir()] + ["/tmp"]
-    if mode == "custom":
+    if mode in ("custom", "retry"):
         for path in paths:
             p = Path(path)
             if p.is_symlink():
@@ -99,13 +100,13 @@ def arguments(paths, mode="full"):
         "--alert-exceeds-max=yes",
         "--max-filesize=512M",
         "--max-scansize=1536M",
-        "--max-scantime=300000",
+        "--max-scantime=1800000" if mode == "retry" else "--max-scantime=900000",
         "--stdout",
         "--follow-dir-symlinks=0",
         "--follow-file-symlinks=0",
         (
             "--exclude-dir=^/(proc|sys|dev|run|[.]snapshots)(/|$)"
-            if mode == "custom"
+            if mode in ("custom", "retry")
             else "--exclude-dir=^/(proc|sys|dev|run|mnt|media|[.]snapshots)(/|$)"
         ),
         "--exclude-dir=^" + re.escape(str(ROOT)) + "(/|$)",
@@ -222,6 +223,14 @@ def verdict(row, rc, stopped=False):
 def display_report(data):
     # Older builds recorded the scan-limit notice and its companion error separately.
     warnings = data.get("warnings", [])
+    if "retry" not in data:
+        retry = [
+            w.split(": ", 1)[1]
+            for w in warnings
+            if w.startswith("Проверен частично (") and ": /" in w
+        ]
+        if retry:
+            return dict(data, retry=retry)
     prefix = "Превышен лимит ClamAV: "
     if (
         data.get("status") != "Ошибка"

@@ -259,7 +259,6 @@ class Backend(QObject):
                     ]
                     if not paths:
                         raise ValueError("Исходные файлы больше недоступны")
-                    op = "custom"
                 else:
                     paths = [QUrl(arg).toLocalFile()] if arg else []
                 e.targets(op, paths)

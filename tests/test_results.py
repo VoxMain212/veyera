@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
 import engine
 
 
@@ -22,6 +23,16 @@ class TestReports(unittest.TestCase):
         self.assertEqual(old["status"], "Ошибка")
         old["warnings"][1] = "Permission denied"
         self.assertEqual(engine.display_report(old)["status"], "Ошибка")
+
+    def test_extended_retry(self):
+        old = {"warnings": ["Проверен частично (время анализа): /tmp/sample.exe"]}
+        self.assertEqual(engine.display_report(old)["retry"], ["/tmp/sample.exe"])
+        normal = engine.arguments(["/tmp/sample.exe"], "custom")
+        retry = engine.arguments(["/tmp/sample.exe"], "retry")
+        self.assertIn("--max-scantime=900000", normal)
+        self.assertIn("--max-scantime=1800000", retry)
+        self.assertIn("--alert-exceeds-max=yes", retry)
+        self.assertNotIn("--remove", retry)
 
     def test_crash_and_cancel(self):
         row = {"count": 1, "errors": 0, "hits": []}

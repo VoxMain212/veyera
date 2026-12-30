@@ -100,7 +100,7 @@ ApplicationWindow {
             Btn {
                 visible: (summary.entry.retry || []).length > 0
                 enabled: !s.busy && !s.game
-                label: "Проверить пропущенные файлы"
+                label: "Повторить с увеличенным лимитом времени"
                 onTapped: {
                     run("retry", summary.entry.key);
                     summary.close();

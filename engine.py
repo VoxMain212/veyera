@@ -35,7 +35,7 @@ def setup():
 def write(path, data):
     temp = path.with_name(uuid.uuid4().hex + ".tmp")
     with temp.open("x") as out:
-        json.dump(data, out)
+        json.dump(data, out, ensure_ascii=False, indent=2)
     temp.replace(path)
 
 
@@ -111,7 +111,10 @@ def isolate(hit):
     except OSError:
         meta.unlink()
         raise
-    dest.chmod(0o600)
+    with dest.open("rb") as handle:
+        if os.fstat(handle.fileno()).st_ino != hit["identity"][1]:
+            raise ValueError("Файл изменился")
+        os.fchmod(handle.fileno(), 0o600)
 
 
 def restore(key):
@@ -123,9 +126,12 @@ def restore(key):
     dest = Path(info["path"])
     if dest.resolve() != dest:
         raise ValueError("Путь изменён")
-    os.link(src, dest, follow_symlinks=False)
-    src.unlink()
-    dest.chmod(info["mode"])
+    if identity(src)[:4] != info["identity"][:4]:
+        raise ValueError("Содержимое карантина изменилось")
+    with src.open("rb") as handle:
+        os.link(src, dest, follow_symlinks=False)
+        os.fchmod(handle.fileno(), info["mode"])
+        src.unlink()
     meta.unlink()
 
 
@@ -206,7 +212,7 @@ def run(mode, paths):
             else "Обнаружения"
             if rc or row["hits"]
             else "Есть пропуски"
-            if row["errors"]
+            if row["errors"] or not row["count"]
             else "Угроз не найдено"
         )
     except OSError as e:

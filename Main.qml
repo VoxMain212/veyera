@@ -453,7 +453,7 @@ ApplicationWindow {
                         heading: modelData.signature
                         detail: modelData.path
                         button: "Изолировать"
-                        onTapped: confirm("isolate", String(index), "Переместить в карантин?\n" + modelData.path)
+                        onTapped: confirm("isolate", modelData.path, "Переместить в карантин?\n" + modelData.path)
                     }
                 }
                 Line {

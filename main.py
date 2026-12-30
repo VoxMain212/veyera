@@ -1,9 +1,16 @@
-from PySide6.QtQuick import QQuickWindow
-import os, sys, subprocess as sp, datetime as dt, time, re
+import datetime as dt
+import os
+import re
+import subprocess as sp
+import sys
+import time
 from pathlib import Path
-from PySide6.QtCore import QObject, Slot, Signal, Property, QUrl, QTimer
-from PySide6.QtGui import QGuiApplication, QIcon, QDesktopServices
+
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow
+
 import engine as e
 
 BASE = Path(__file__).resolve().parent
@@ -59,7 +66,7 @@ def schedule(hour):
     if any(c in path for c in '"%$\\\n'):
         raise ValueError("Установите Veyra в каталог без спецсимволов")
     (folder / (name + ".service")).write_text(
-        f'[Unit]\nDescription=Veyra quick scan\n[Service]\nType=oneshot\nIOSchedulingClass=idle\nExecStart=/usr/bin/python3 "{path}" quick\n'
+        f'[Unit]\nDescription=Veyra quick scan\n[Service]\nType=exec\nIOSchedulingClass=idle\nExecStart=/usr/bin/python3 "{path}" quick\n'
     )
     (folder / (name + ".timer")).write_text(
         f"[Unit]\nDescription=Veyra daily scan\n[Timer]\nOnCalendar=*-*-* {hour:02}:00:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n"
@@ -81,12 +88,23 @@ class Backend(QObject):
 
     def __init__(self):
         super().__init__()
-        self.data = {}
-        self.last = 0
+        self.data = dict(
+            reports=[],
+            hits=[],
+            vault=[],
+            current={},
+            busy=False,
+            hour=-1,
+            db="—",
+            version="ClamAV",
+            valid=False,
+            auto=False,
+        )
+        self.last = -100
         self.refresh()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
-        self.timer.start(2500)
+        self.timer.start(2500 if self.data.get("busy") else 15000)
 
     @Property("QVariantMap", notify=changed)
     def state(self):
@@ -119,7 +137,7 @@ class Backend(QObject):
                         .split("/")
                     )
                     self.ver = v[0]
-                    if len(v) > 2:
+                    if len(v) > 2 and v[1].isdigit():
                         stamp = dt.datetime.fromtimestamp(
                             time.mktime(time.strptime(v[2], "%a %b %d %H:%M:%S %Y"))
                         )
@@ -142,11 +160,12 @@ class Backend(QObject):
             current = e.read(e.CURRENT, {}) if service else {}
             if (
                 not running
-                and self.data.get("busy") == False
+                and self.data.get("busy") is False
                 and self.data.get("auto") == self.auto
                 and self.data.get("hour") == self.hour
                 and self.data.get("db") == self.db
                 and self.last + 4 < time.monotonic()
+                and self.timer.interval() == 15000
             ):
                 return
             self.records = []
@@ -160,7 +179,7 @@ class Backend(QObject):
             hits = []
             for row in self.records:
                 for hit in row["hits"]:
-                    if hit not in hits:
+                    if hit not in hits and Path(hit["path"]).is_file():
                         hits.append(hit)
             vault = [
                 e.read(p) for p in e.VAULT.glob("*.json") if p.with_suffix("").exists()
@@ -190,6 +209,8 @@ class Backend(QObject):
     def action(self, op, arg):
         try:
             if op in e.TITLES:
+                if not self.valid and not Path("/usr/bin/clamscan").exists():
+                    raise ValueError("Установите ClamAV")
                 if self.data.get("busy"):
                     raise ValueError("Уже идёт проверка")
                 paths = [QUrl(arg).toLocalFile()] if arg else []
@@ -214,11 +235,14 @@ class Backend(QObject):
                 if res.returncode:
                     raise RuntimeError(res.stderr)
             elif op == "stop" and self.service:
-                e.ctl("stop", self.service)
+                e.ctl("stop", "--no-block", self.service)
             elif op == "schedule":
                 schedule(int(arg))
             elif op == "isolate":
-                e.isolate(self.data["hits"][int(arg)])
+                hit = next((x for x in self.data["hits"] if x["path"] == arg), None)
+                if hit is None:
+                    raise ValueError("Проверьте файл заново")
+                e.isolate(hit)
             elif op == "restore":
                 e.restore(arg)
             elif op == "report":
@@ -227,7 +251,8 @@ class Backend(QObject):
                 )
             elif op == "legacy":
                 logs = sorted(e.LEGACY.glob("*-full.log"))
-                if logs: QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs[-1])))
+                if logs:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs[-1])))
             elif op == "logs":
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(e.REPORTS)))
             elif op == "copy":
@@ -235,7 +260,7 @@ class Backend(QObject):
                     "sudo systemctl enable --now clamav-freshclam.service"
                 )
                 self.message.emit("Команда скопирована")
-            self.last = 0
+            self.last = -100
             self.refresh()
         except Exception as exc:
             self.message.emit(str(exc))
@@ -256,6 +281,7 @@ if __name__ == "__main__":
     if not ui.rootObjects():
         sys.exit(1)
     if "--preview" in sys.argv:
+        ui.rootObjects()[0].setProperty("page", int(os.environ.get("VEYRA_PAGE", "0")))
 
         def save():
             QQuickWindow.grabWindow(ui.rootObjects()[0]).save(sys.argv[-1])

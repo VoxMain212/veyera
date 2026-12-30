@@ -9,9 +9,12 @@ import signal
 import stat
 import subprocess as sp
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
+
+import power
 
 HOME = Path.home()
 ROOT = HOME / ".local/state/veyra"
@@ -20,6 +23,7 @@ REPORTS = ROOT / "reports"
 CURRENT = ROOT / "current.json"
 LEGACY = HOME / ".local/state/clamview"
 TITLES = {
+    "downloads": "Проверка загрузок",
     "quick": "Быстрая проверка",
     "full": "Полная проверка",
     "custom": "Выборочная проверка",
@@ -80,6 +84,7 @@ def arguments(paths):
     return [
         "/usr/bin/clamscan",
         "--recursive",
+        "--alert-exceeds-max=yes",
         "--stdout",
         "--follow-dir-symlinks=0",
         "--follow-file-symlinks=0",
@@ -138,6 +143,11 @@ def restore(key):
 def update(row, line):
     if line.endswith(" FOUND"):
         path, _, sig = line[:-6].rpartition(": ")
+        if sig.startswith("Heuristics.Limits.Exceeded"):
+            row["errors"] += 1
+            if len(row["warnings"]) < 30:
+                row["warnings"].append("Превышен лимит ClamAV: " + path)
+            return
         hit = dict(path=path, signature=sig)
         try:
             hit["identity"] = identity(Path(path))
@@ -157,9 +167,16 @@ def update(row, line):
 def run(mode, paths):
     setup()
     lock = (ROOT / "lock").open("w")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(75)
     if legacy():
         raise RuntimeError("Идёт другая проверка")
+    if mode == "downloads":
+        paths = [p for p in paths if Path(p).is_file() and not Path(p).is_symlink()]
+        if not paths:
+            return
     paths = targets(mode, paths)
     os.nice(12)
     start = time.monotonic()
@@ -167,6 +184,7 @@ def run(mode, paths):
     row = dict(
         key=key,
         date=dt.datetime.now().strftime("%d.%m.%Y  %H:%M"),
+        mode=mode,
         title=TITLES[mode],
         paths=paths,
         hits=[],
@@ -178,13 +196,18 @@ def run(mode, paths):
     )
     write(CURRENT, row)
     stopped = False
+    done = threading.Event()
 
     def stop(*_):
         nonlocal stopped
         stopped = True
+        done.set()
+        proc.send_signal(signal.SIGCONT)
         proc.terminate()
 
     try:
+        while power.GAME.exists():
+            time.sleep(1)
         proc = sp.Popen(
             arguments(paths),
             stdout=sp.PIPE,
@@ -194,6 +217,7 @@ def run(mode, paths):
             env=dict(os.environ, LC_ALL="C"),
         )
         signal.signal(signal.SIGTERM, stop)
+        threading.Thread(target=power.supervise, args=(proc, done), daemon=True).start()
         last = start
         with proc:
             for line in proc.stdout:
@@ -210,7 +234,7 @@ def run(mode, paths):
             else "Ошибка"
             if rc not in (0, 1)
             else "Обнаружения"
-            if rc or row["hits"]
+            if row["hits"] or (rc and not row["errors"])
             else "Есть пропуски"
             if row["errors"] or not row["count"]
             else "Угроз не найдено"
@@ -218,10 +242,13 @@ def run(mode, paths):
     except OSError as e:
         row["status"] = "Ошибка запуска"
         row["warnings"].append(str(e))
+    done.set()
     row["seconds"] = int(time.monotonic() - start)
     write(REPORTS / (key + ".json"), row)
     CURRENT.unlink(missing_ok=True)
-    if Path("/usr/bin/notify-send").exists():
+    if (mode != "downloads" or row["status"] != "Угроз не найдено") and Path(
+        "/usr/bin/notify-send"
+    ).exists():
         sp.run(["/usr/bin/notify-send", "Veyra", row["status"]])
 
 

@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess as sp
+import time
 from pathlib import Path
 
 SLICE = "veyra.slice"
@@ -11,6 +12,44 @@ GAME = (
     Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "veyra-game"
 )
 CONF = Path.home() / ".config/systemd/user/veyra.slice.d/50-veyra.conf"
+
+
+AUTO = GAME.with_name("veyra-game-detected")
+RAM_CONF = CONF.with_name("60-memory.conf")
+
+
+def automatic():
+    try:
+        return time.time() - AUTO.stat().st_mtime < 18
+    except OSError:
+        return False
+
+
+def paused():
+    return GAME.exists() or automatic()
+
+
+def ram():
+    try:
+        return int(RAM_CONF.read_text().split("MemoryMax=")[1].split("G")[0])
+    except (ValueError, OSError, IndexError):
+        return 0
+
+
+def memory(gib):
+    if gib not in (0, 3, 4, 6):
+        raise ValueError("Недопустимый лимит памяти")
+    setting = "MemoryMax=" + (str(gib) + "G" if gib else "infinity")
+    RAM_CONF.parent.mkdir(parents=True, exist_ok=True)
+    for args in [("start", SLICE), ("set-property", "--runtime", SLICE, setting)]:
+        result = sp.run(
+            ["systemctl", "--user", *args], capture_output=True, text=True, timeout=8
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr)
+    tmp = RAM_CONF.with_suffix(".tmp")
+    tmp.write_text("[Slice]\n" + setting + "\n")
+    tmp.replace(RAM_CONF)
 
 
 def current():
@@ -45,12 +84,12 @@ def game(active):
 
 
 def supervise(proc, done):
-    paused = False
+    suspended = False
     while not done.is_set() and proc.poll() is None:
-        desired = GAME.exists()
-        if desired != paused:
+        desired = paused()
+        if desired != suspended:
             proc.send_signal(signal.SIGSTOP if desired else signal.SIGCONT)
-            paused = desired
+            suspended = desired
         done.wait(0.6)
 
 

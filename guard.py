@@ -134,7 +134,7 @@ def monitor():
             child = None
             save()
         if not child and pending and time.monotonic() >= due:
-            if power.GAME.exists():
+            if power.paused():
                 due = time.monotonic() + 3
                 continue
             pending = {p for p in pending if candidate(Path(p))}

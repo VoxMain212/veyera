@@ -6,6 +6,7 @@ import json
 import os
 import re
 import signal
+import sqlite3
 import stat
 import subprocess as sp
 import sys
@@ -14,6 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
+import planner
 import power
 
 HOME = Path.home()
@@ -23,6 +25,7 @@ REPORTS = ROOT / "reports"
 CURRENT = ROOT / "current.json"
 LEGACY = HOME / ".local/state/clamview"
 TITLES = {
+    "usb": "Проверка USB",
     "retry": "Повторная проверка",
     "downloads": "Проверка загрузок",
     "quick": "Быстрая проверка",
@@ -62,6 +65,11 @@ def legacy():
 
 
 def targets(mode, paths):
+    if mode == "usb":
+        import events
+
+        if not paths or len(paths) != 1 or paths[0] not in events.mounted().values():
+            raise ValueError("USB-накопитель отключён")
     if mode == "full":
         return ["/"]
     if mode == "quick":
@@ -123,7 +131,7 @@ def arguments(paths, mode="full", excluded=()):
         "--follow-file-symlinks=0",
         (
             "--exclude-dir=^/(proc|sys|dev|run|[.]snapshots)(/|$)"
-            if mode in ("custom", "retry")
+            if mode == "custom" or mode == "retry"
             else "--exclude-dir=^/(proc|sys|dev|run|mnt|media|[.]snapshots)(/|$)"
         ),
         "--exclude-dir=^" + re.escape(str(ROOT)) + "(/|$)",
@@ -247,6 +255,10 @@ def verdict(row, rc, stopped=False):
         return "Ошибка сканера"
     if row["errors"] or row.get("skipped"):
         return "Проверено частично" if row["count"] else "Не удалось проверить"
+    if not row["count"] and row.get("cached"):
+        return "Без изменений"
+    if not row["count"] and row.get("omitted"):
+        return "Исключено из проверки"
     if not row["count"]:
         return "Нет файлов для проверки"
     return "Угроз не найдено"
@@ -300,6 +312,12 @@ def run(mode, paths):
         paths = [p for p in paths if Path(p).is_file() and not Path(p).is_symlink()]
         if not paths:
             return
+    if mode == "usb":
+        import events
+
+        if len(paths) != 2 or events.mounted().get(paths[1]) != paths[0]:
+            raise ValueError("USB-накопитель отключён или заменён")
+        paths = paths[:1]
     paths = targets(mode, paths)
     os.nice(12)
     start = time.monotonic()
@@ -319,62 +337,85 @@ def run(mode, paths):
         status="Идёт проверка",
         seconds=0,
     )
-    write(CURRENT, row)
-    stopped = False
+    plan = planner.Plan(row)
     done = threading.Event()
+    proc = None
+
+    def publish():
+        row["seconds"] = int(time.monotonic() - start)
+        write(CURRENT, row)
 
     def stop(*_):
-        nonlocal stopped
-        stopped = True
         done.set()
-        proc.send_signal(signal.SIGCONT)
-        proc.terminate()
+        if proc is not None:
+            proc.send_signal(signal.SIGCONT)
+            proc.terminate()
 
+    signal.signal(signal.SIGTERM, stop)
+    publish()
+    rc = 0
     try:
-        while power.GAME.exists():
-            time.sleep(1)
-        cmd = arguments(paths, mode, row["excluded"])
-        if Path("/usr/bin/stdbuf").is_file():
-            cmd = ["/usr/bin/stdbuf", "-oL", *cmd]
-        proc = sp.Popen(
-            cmd,
-            stdout=sp.PIPE,
-            stderr=sp.STDOUT,
-            text=True,
-            errors="replace",
-            env=dict(os.environ, LC_ALL="C"),
-        )
-        signal.signal(signal.SIGTERM, stop)
-        threading.Thread(target=power.supervise, args=(proc, done), daemon=True).start()
-        last = start - 2
-        with proc:
-            for line in proc.stdout:
-                update(row, line.rstrip())
-                now = time.monotonic()
-                if now - last >= 2:
-                    last = now
-                    row["seconds"] = int(now - start)
-                    write(CURRENT, row)
-            rc = proc.wait()
+        plan.prepare(publish, done)
+        if row["total"] and not done.is_set():
+            cmd = arguments([], mode)[:-1]
+            cmd.remove("--recursive")
+            if mode == "usb":
+                cmd = [arg for arg in cmd if not arg.startswith("--exclude-dir=")]
+            cmd.append("--file-list=" + str(plan.list))
+            if Path("/usr/bin/stdbuf").is_file():
+                cmd = ["/usr/bin/stdbuf", "-oL", *cmd]
+            proc = sp.Popen(
+                cmd,
+                stdout=sp.PIPE,
+                stderr=sp.STDOUT,
+                text=True,
+                errors="replace",
+                env=dict(os.environ, LC_ALL="C"),
+            )
+            if done.is_set():
+                stop()
+            threading.Thread(
+                target=power.supervise, args=(proc, done), daemon=True
+            ).start()
+            last = start - 2
+            with proc:
+                for line in proc.stdout:
+                    line = line.rstrip("\r\n")
+                    plan.observe(line)
+                    update(row, line)
+                    now = time.monotonic()
+                    if now - last >= 1:
+                        last = now
+                        publish()
+                rc = proc.wait()
         row.pop("last_limit", None)
         row["exit_code"] = rc
-        row["status"] = verdict(row, rc, stopped)
+        row["status"] = verdict(row, rc, done.is_set())
         if row["status"] == "Ошибка сканера":
             row["warnings"].append(
-                f"ClamAV завершился с кодом {rc}. Проверьте базы и свободную память."
+                f"ClamAV завершился с кодом {rc}. Проверьте базы и лимит памяти."
             )
             row["errors"] += 1
-    except OSError as e:
+        if not done.is_set() and rc in (0, 1, 2):
+            row["percent"] = 100
+    except (OSError, sqlite3.Error, ValueError) as exc:
         row["status"] = "Ошибка запуска"
-        row["warnings"].append(str(e))
-    done.set()
+        row["warnings"].append(str(exc))
+        row["errors"] += 1
+    finally:
+        if proc and proc.poll() is None:
+            proc.terminate()
+        plan.close(not done.is_set() and row["status"] == "Угроз не найдено")
+        done.set()
     row["seconds"] = int(time.monotonic() - start)
     row.pop("file", None)
     write(REPORTS / (key + ".json"), row)
     CURRENT.unlink(missing_ok=True)
-    if (mode != "downloads" or row["status"] != "Угроз не найдено") and Path(
-        "/usr/bin/notify-send"
-    ).exists():
+    if (
+        mode != "downloads"
+        or row["status"]
+        not in ("Угроз не найдено", "Без изменений", "Исключено из проверки")
+    ) and Path("/usr/bin/notify-send").exists():
         sp.run(["/usr/bin/notify-send", "Veyera", row["status"]])
 
 

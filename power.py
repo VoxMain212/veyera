@@ -52,3 +52,9 @@ def supervise(proc, done):
             proc.send_signal(signal.SIGSTOP if desired else signal.SIGCONT)
             paused = desired
         done.wait(0.6)
+
+
+if __name__ == "__main__":
+    import sys
+
+    game(sys.argv[1] == "on")

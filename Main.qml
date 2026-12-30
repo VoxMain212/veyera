@@ -19,6 +19,82 @@ ApplicationWindow {
     property color mint: "#66e5c1"
     property color muted: "#97a7b9"
     property color card: "#1a2028"
+    property var profiles: ["Экономный", "Баланс", "Быстрый"]
+    function details(index) {
+        let r = s.reports[index];
+        if (!r)
+            return;
+        if (!r.paths) {
+            run("report", String(index));
+            return;
+        }
+        summary.entry = r;
+        summary.open();
+    }
+    Popup {
+        id: summary
+        property var entry: ({})
+        anchors.centerIn: Overlay.overlay
+        width: 640
+        height: 480
+        modal: true
+        focus: true
+        padding: 24
+        background: Rectangle {
+            color: card
+            radius: 18
+            border.color: "#3b4855"
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 16
+            RowLayout {
+                Title {
+                    text: summary.entry.title || ""
+                    Layout.fillWidth: true
+                }
+                Btn {
+                    label: "Закрыть"
+                    onTapped: summary.close()
+                }
+            }
+            Txt {
+                text: (summary.entry.status || "") + "   ·   " + (summary.entry.date || "")
+                color: summary.entry.hits?.length ? "#ffbb86" : mint
+            }
+            Txt {
+                text: "Файлов: " + summary.entry.count + "     Время: " + summary.entry.seconds + " с     Предупреждений: " + summary.entry.errors
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                TextArea {
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.WrapAnywhere
+                    color: "#d5dfe9"
+                    font.pixelSize: 14
+                    textFormat: TextEdit.PlainText
+                    background: Rectangle {
+                        radius: 10
+                        color: "#11171d"
+                    }
+                    padding: 14
+                    text: "Область проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
+                }
+            }
+            Btn {
+                visible: (summary.entry.hits || []).length > 0
+                label: "Перейти к находкам"
+                primary: true
+                onTapped: {
+                    summary.close();
+                    page = 3;
+                }
+            }
+        }
+    }
     property string pending: ""
     property string value: ""
     function run(op, val = "") {
@@ -206,7 +282,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyra  0.1.0   /   Linux"
+                text: "Veyra  0.2.0   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -227,6 +303,11 @@ ApplicationWindow {
                 font.weight: 650
                 font.letterSpacing: -.7
                 Layout.fillWidth: true
+            }
+            Btn {
+                label: s.game ? "Игровой режим  ·  Вкл" : "Игровой режим"
+                primary: s.game
+                onTapped: run("game", s.game ? "off" : "on")
             }
             Rectangle {
                 radius: 17
@@ -282,20 +363,20 @@ ApplicationWindow {
                 spacing: 10
                 width: parent.width * .61
                 Txt {
-                    text: s.busy ? "СКАНИРОВАНИЕ" : "ПРОВЕРКА ПО ЗАПРОСУ"
+                    text: s.game ? "ИГРОВОЙ РЕЖИМ" : s.busy ? "СКАНИРОВАНИЕ" : s.hits.length ? "ТРЕБУЕТСЯ ВНИМАНИЕ" : s.monitor ? "МОНИТОРИНГ ЗАГРУЗОК" : "ПРОВЕРКА ПО ЗАПРОСУ"
                     color: mint
                     font.pixelSize: 11
                     font.weight: 650
                     font.letterSpacing: 1.55
                 }
                 Txt {
-                    text: s.busy ? (s.legacy ? "Идёт проверка системы" : s.current.title || "Запуск проверки") : (s.valid ? "Готово к проверке" : "Проверьте настройки")
+                    text: s.game ? "Проверки на паузе" : !s.busy && s.hits.length ? "Обнаружено: " + s.hits.length : s.busy ? (s.legacy ? "Идёт проверка системы" : s.current.title || "Запуск проверки") : (s.valid ? "Готово к проверке" : "Проверьте настройки")
                     font.pixelSize: 25
                     font.weight: 650
                     width: parent.width
                 }
                 Txt {
-                    text: s.busy ? (s.legacy ? "ClamView  ·  Работает в фоне" : "Проверено файлов: " + (s.current.count || 0) + "   •   Находок: " + (s.current.hits || []).length) : "Обновление баз: " + s.db
+                    text: s.game ? "Файлов в очереди: " + s.waiting + "  ·  Пауза до выключения режима" : s.busy ? (s.legacy ? "ClamView  ·  Работает в фоне" : "Проверено файлов: " + (s.current.count || 0) + "   •   Находок: " + (s.current.hits || []).length) : s.monitor ? "Downloads   ·   " + (profiles[s.profile] || "Стандарт") + "   ·   В очереди: " + s.waiting : "Обновление баз: " + s.db
                     color: "#b2c7ca"
                     width: parent.width
                     font.pixelSize: 13
@@ -305,10 +386,16 @@ ApplicationWindow {
                     height: 1
                 }
                 Btn {
-                    label: s.busy ? (s.legacy ? "Открыть журнал" : "Остановить") : "Быстрая проверка"
+                    label: s.game ? "Возобновить проверки" : s.download ? "Настройки загрузок" : !s.busy && s.hits.length ? "Проверить находки" : s.busy ? (s.legacy ? "Открыть журнал" : "Остановить") : "Быстрая проверка"
                     primary: true
                     onTapped: {
-                        if (s.legacy)
+                        if (s.game)
+                            run("game", "off");
+                        else if (s.download)
+                            page = 4;
+                        else if (!s.busy && s.hits.length)
+                            page = 3;
+                        else if (s.legacy)
                             run("legacy");
                         else if (s.busy)
                             confirm("stop", "", "Остановить текущую проверку?");
@@ -408,7 +495,7 @@ ApplicationWindow {
             heading: last ? last.title : s.busy ? "Ожидаем результат" : "Проверок пока нет"
             detail: last ? last.date + "   ·   " + last.status : "Здесь появится сводка после завершения проверки"
             button: last ? "Отчёт" : ""
-            onTapped: run("report", "0")
+            onTapped: details(0)
         }
         Line {
             visible: page === 1
@@ -433,7 +520,7 @@ ApplicationWindow {
                         heading: modelData.title + "   ·   " + modelData.status
                         detail: modelData.date + "    /    Файлов: " + modelData.count + "    /    Предупреждений: " + modelData.errors
                         button: "Отчёт"
-                        onTapped: run("report", String(index))
+                        onTapped: details(index)
                     }
                 }
                 Line {
@@ -482,6 +569,53 @@ ApplicationWindow {
                 }
                 Title {
                     visible: page === 4
+                    text: "Фоновая проверка"
+                }
+                Line {
+                    visible: page === 4
+                    heading: s.monitor ? "Downloads · мониторинг включён" : "Downloads · мониторинг выключен"
+                    detail: "После сохранения, без подпапок и блокировки открытия"
+                    button: s.monitor ? "Отключить" : "Включить"
+                    onTapped: {
+                        if (s.monitor)
+                            confirm("guard", "off", "Выключить мониторинг и очистить очередь загрузок? Сами файлы останутся на месте.");
+                        else
+                            run("guard", "on");
+                    }
+                }
+                Title {
+                    visible: page === 4
+                    text: "Производительность"
+                }
+                Panel {
+                    visible: page === 4
+                    implicitHeight: 108
+                    Column {
+                        x: 18
+                        y: 15
+                        spacing: 12
+                        Row {
+                            spacing: 8
+                            Repeater {
+                                model: profiles
+                                delegate: Btn {
+                                    required property int index
+                                    required property string modelData
+                                    label: modelData + "  " + [25, 60, 100][index] + "%"
+                                    primary: s.profile === index
+                                    onTapped: run("profile", String(index))
+                                }
+                            }
+                        }
+                        Txt {
+                            text: "Лимит одного ядра CPU. В игровом режиме сканирование приостанавливается."
+                            color: muted
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+                Title {
+                    visible: page === 4
                     text: "Антивирусные базы"
                 }
                 Line {
@@ -523,7 +657,7 @@ ApplicationWindow {
                 Line {
                     visible: page === 4
                     heading: "Низкий приоритет"
-                    detail: "ClamAV запускается на время проверки. Постоянного мониторинга нет."
+                    detail: "Сканер выгружается после проверки. На паузе базы остаются в памяти."
                 }
             }
         }

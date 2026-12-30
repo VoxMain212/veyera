@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 app="$HOME/.local/share/veyra"
 menu="$HOME/.local/share/applications"
 mkdir -p "$app/icons" "$menu"
-install -m 644 Main.qml engine.py main.py LICENSE "$app/"
+install -m 644 Main.qml engine.py main.py guard.py power.py LICENSE "$app/"
 install -m 644 icons/*.svg "$app/icons/"
 cat > "$menu/io.github.VoxMain212.Veyra.desktop" <<DESKTOP
 [Desktop Entry]
@@ -17,4 +17,15 @@ Icon=$app/icons/logo.svg
 Terminal=false
 Categories=System;Security;
 Keywords=ClamAV;Scanner;Антивирус;
+Actions=GameOn;GameOff;
+
+[Desktop Action GameOn]
+Name=Game mode
+Name[ru]=Включить игровой режим
+Exec=/usr/bin/python3 "$app/power.py" on
+
+[Desktop Action GameOff]
+Name=Resume scans
+Name[ru]=Возобновить проверки
+Exec=/usr/bin/python3 "$app/power.py" off
 DESKTOP

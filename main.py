@@ -12,6 +12,8 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 
 import engine as e
+import guard
+import power
 
 BASE = Path(__file__).resolve().parent
 
@@ -66,7 +68,7 @@ def schedule(hour):
     if any(c in path for c in '"%$\\\n'):
         raise ValueError("Установите Veyra в каталог без спецсимволов")
     (folder / (name + ".service")).write_text(
-        f'[Unit]\nDescription=Veyra quick scan\n[Service]\nType=exec\nIOSchedulingClass=idle\nExecStart=/usr/bin/python3 "{path}" quick\n'
+        f'[Unit]\nDescription=Veyra quick scan\n[Service]\nType=exec\nSlice=veyra.slice\nIOSchedulingClass=idle\nExecStart=/usr/bin/python3 "{path}" quick\n'
     )
     (folder / (name + ".timer")).write_text(
         f"[Unit]\nDescription=Veyra daily scan\n[Timer]\nOnCalendar=*-*-* {hour:02}:00:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n"
@@ -89,6 +91,11 @@ class Backend(QObject):
     def __init__(self):
         super().__init__()
         self.data = dict(
+            game=False,
+            profile=-1,
+            monitor=False,
+            waiting=0,
+            download=False,
             reports=[],
             hits=[],
             vault=[],
@@ -155,11 +162,19 @@ class Backend(QObject):
                     if e.ctl("is-active", "--quiet", unit).returncode == 0:
                         service = unit
                         break
-            running = legacy or bool(service)
+            monitor = e.ctl("is-active", "--quiet", guard.UNIT).returncode == 0
+            status = e.read(guard.STATE, {}) if monitor else {}
+            down = bool(status.get("scanning")) and not service
+            running = legacy or bool(service) or down
             self.service = service
-            current = e.read(e.CURRENT, {}) if service else {}
+            current = e.read(e.CURRENT, {}) if (service or down) else {}
             if (
                 not running
+                and self.data.get("monitor") == monitor
+                and self.data.get("waiting") == status.get("waiting", 0)
+                and self.data.get("game") == power.GAME.exists()
+                and self.data.get("profile") == power.current()
+                and self.data.get("mtime") == e.REPORTS.stat().st_mtime_ns
                 and self.data.get("busy") is False
                 and self.data.get("auto") == self.auto
                 and self.data.get("hour") == self.hour
@@ -185,6 +200,12 @@ class Backend(QObject):
                 e.read(p) for p in e.VAULT.glob("*.json") if p.with_suffix("").exists()
             ]
             data = dict(
+                game=power.GAME.exists(),
+                profile=power.current(),
+                monitor=monitor,
+                waiting=status.get("waiting", 0),
+                download=down,
+                mtime=e.REPORTS.stat().st_mtime_ns,
                 busy=running,
                 legacy=legacy,
                 version=self.ver,
@@ -208,7 +229,15 @@ class Backend(QObject):
     @Slot(str, str)
     def action(self, op, arg):
         try:
-            if op in e.TITLES:
+            if op == "game":
+                power.game(arg == "on")
+            elif op == "profile":
+                power.profile(int(arg))
+            elif op == "guard":
+                guard.configure(arg == "on")
+            elif op in ("quick", "custom", "full"):
+                if power.GAME.exists():
+                    raise ValueError("Отключите игровой режим для запуска проверки")
                 if not self.valid and not Path("/usr/bin/clamscan").exists():
                     raise ValueError("Установите ClamAV")
                 if self.data.get("busy"):
@@ -221,6 +250,7 @@ class Backend(QObject):
                         "--user",
                         "--collect",
                         "--unit=veyra-scan",
+                        "--slice=veyra.slice",
                         "--property=IOSchedulingClass=idle",
                         "--property=TimeoutStopSec=15s",
                         "--",

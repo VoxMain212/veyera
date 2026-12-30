@@ -276,6 +276,7 @@ if __name__ == "__main__":
     app.setWindowIcon(QIcon(str(BASE / "icons/logo.svg")))
     ui = QQmlApplicationEngine()
     api = Backend()
+    api.setParent(app)
     ui.rootContext().setContextProperty("api", api)
     ui.load(str(BASE / "Main.qml"))
     if not ui.rootObjects():
@@ -288,4 +289,6 @@ if __name__ == "__main__":
             app.quit()
 
         QTimer.singleShot(800, save)
-    sys.exit(app.exec())
+    exit_code = app.exec()
+    del ui
+    sys.exit(exit_code)

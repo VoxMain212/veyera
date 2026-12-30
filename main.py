@@ -66,12 +66,12 @@ def schedule(hour):
         return
     path = str(BASE / "engine.py")
     if any(c in path for c in '"%$\\\n'):
-        raise ValueError("Установите Veyra в каталог без спецсимволов")
+        raise ValueError("Установите Veyera в каталог без спецсимволов")
     (folder / (name + ".service")).write_text(
-        f'[Unit]\nDescription=Veyra quick scan\n[Service]\nType=exec\nSlice=veyra.slice\nIOSchedulingClass=idle\nExecStart=/usr/bin/python3 "{path}" quick\n'
+        f'[Unit]\nDescription=Veyera quick scan\n[Service]\nType=exec\nSlice=veyra.slice\nIOSchedulingClass=idle\nExecStart=/usr/bin/python3 "{path}" quick\n'
     )
     (folder / (name + ".timer")).write_text(
-        f"[Unit]\nDescription=Veyra daily scan\n[Timer]\nOnCalendar=*-*-* {hour:02}:00:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n"
+        f"[Unit]\nDescription=Veyera daily scan\n[Timer]\nOnCalendar=*-*-* {hour:02}:00:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n"
     )
     for args in [
         ("daemon-reload",),

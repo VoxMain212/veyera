@@ -9,14 +9,14 @@ install -m 644 icons/*.svg "$app/icons/"
 cat > "$menu/io.github.VoxMain212.Veyra.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Veyra
+Name=Veyera
 Comment=ClamAV desktop scanner
 Comment[ru]=Проверка файлов и системы с ClamAV
 Exec=/usr/bin/python3 "$app/main.py"
 Icon=$app/icons/logo.svg
 Terminal=false
 Categories=System;Security;
-Keywords=ClamAV;Scanner;Антивирус;
+Keywords=Veyra;ClamAV;Scanner;Антивирус;
 Actions=GameOn;GameOff;
 
 [Desktop Action GameOn]

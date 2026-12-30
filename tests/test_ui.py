@@ -1,0 +1,91 @@
+"""Offscreen interaction tests. No system services or real files are touched."""
+
+import os
+import unittest
+from pathlib import Path
+
+os.environ["QT_QPA_PLATFORMTHEME"]="basic"
+os.environ["QT_QPA_PLATFORM"]="offscreen"
+os.environ.setdefault("QT_QUICK_BACKEND", "software")
+from PySide6.QtCore import Property, QObject, QPoint, Qt, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtTest import QTest
+
+
+class Fake(QObject):
+    changed = Signal()
+    message = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+        self.data = dict(
+            busy=False,
+            legacy=False,
+            download=False,
+            game=False,
+            profile=1,
+            waiting=0,
+            monitor=True,
+            current={},
+            reports=[],
+            hits=[],
+            vault=[],
+            valid=True,
+            db="Test",
+            auto=True,
+            version="ClamAV",
+            hour=-1,
+        )
+
+    @Property("QVariantMap", notify=changed)
+    def state(self):
+        return self.data
+
+    @Slot(str, str)
+    def action(self, op, arg):
+        self.calls.append((op, arg))
+
+
+class Interface(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QGuiApplication.instance() or QGuiApplication([])
+
+    def setUp(self):
+        self.api = Fake()
+        self.engine = QQmlApplicationEngine()
+        self.engine.rootContext().setContextProperty("api", self.api)
+        self.engine.load(str(Path(__file__).resolve().parents[1] / "Main.qml"))
+        self.window = self.engine.rootObjects()[0]
+        self.assertIsInstance(self.window, QQuickWindow)
+        QTest.qWait(50)
+
+    def tearDown(self):
+        self.window.close()
+        del self.window, self.engine
+
+    def click(self, x, y):
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+        QTest.qWait(45)
+
+    def test_navigation(self):
+        self.click(310, 261)
+        self.assertEqual(self.window.property("page"), 1)
+        self.assertFalse(self.api.calls)
+        self.click(947, 665)
+        self.assertEqual(self.api.calls, [("quick", "")])
+        for i in [2, 3, 4, 0]:
+            self.click(96, 132 + 53 * i)
+            self.assertEqual(self.window.property("page"), i)
+
+    def test_selection_and_game(self):
+        self.window.selectPath("file:///tmp/test%20file")
+        QTest.qWait(40)
+        self.assertFalse(self.api.calls)
+        self.click(941, 666)
+        self.assertEqual(self.api.calls, [("custom", "file:///tmp/test%20file")])
+        self.click(941, 54)
+        self.assertEqual(self.api.calls[-1], ("game", "on"))

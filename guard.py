@@ -79,7 +79,7 @@ def configure(enable):
         raise ValueError("Проверьте путь установки")
     unit.parent.mkdir(parents=True, exist_ok=True)
     unit.write_text(f"""[Unit]
-Description=Veyra download monitor
+Description=Veyera download monitor
 [Service]
 Type=exec
 Slice=veyra.slice

@@ -11,14 +11,27 @@ ApplicationWindow {
     height: 720
     minimumWidth: 940
     minimumHeight: 660
-    title: "Veyra"
-    color: "#101419"
+    title: "Veyera"
+    color: "#101014"
     property var s: api.state
     property int page: 0
+    property int choice: 0
+    property string targetPath: ""
+    function progressText() {
+        const t = s.current.elapsed || s.current.seconds || 0;
+        return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0") + "    ·    Файлов: " + (s.current.count || 0) + "    ·    Находок: " + (s.current.hits || []).length;
+    }
+    function selectPath(url) {
+        targetPath = url.toString();
+        choice = 2;
+        page = 1;
+    }
+    onPageChanged: if (scroll)
+        scroll.contentItem.contentY = 0
     property var titles: ["Обзор", "Проверка", "История", "Карантин", "Настройки"]
-    property color mint: "#66e5c1"
-    property color muted: "#97a7b9"
-    property color card: "#1a2028"
+    property color accent: "#ff586c"
+    property color muted: "#aaa7b3"
+    property color card: "#1c1c22"
     property var profiles: ["Экономный", "Баланс", "Быстрый"]
     function details(index) {
         let r = s.reports[index];
@@ -43,7 +56,7 @@ ApplicationWindow {
         background: Rectangle {
             color: card
             radius: 18
-            border.color: "#3b4855"
+            border.color: "#3b3940"
         }
         ColumnLayout {
             anchors.fill: parent
@@ -60,7 +73,7 @@ ApplicationWindow {
             }
             Txt {
                 text: (summary.entry.status || "") + "   ·   " + (summary.entry.date || "")
-                color: summary.entry.hits?.length ? "#ffbb86" : mint
+                color: summary.entry.hits?.length || summary.entry.errors ? "#ffbb86" : "#f4f4f6"
             }
             Txt {
                 text: "Файлов: " + summary.entry.count + "     Время: " + summary.entry.seconds + " с     Предупреждений: " + summary.entry.errors
@@ -78,10 +91,20 @@ ApplicationWindow {
                     textFormat: TextEdit.PlainText
                     background: Rectangle {
                         radius: 10
-                        color: "#11171d"
+                        color: "#131317"
                     }
                     padding: 14
                     text: "Область проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
+                }
+            }
+            Btn {
+                visible: (summary.entry.retry || []).length > 0
+                enabled: !s.busy && !s.game
+                label: "Проверить пропущенные файлы"
+                onTapped: {
+                    run("retry", summary.entry.key);
+                    summary.close();
+                    page = 1;
                 }
             }
             Btn {
@@ -107,7 +130,7 @@ ApplicationWindow {
         question.open();
     }
     component Txt: Text {
-        color: "#eff4fa"
+        color: "#f7f5f8"
         font.family: "Noto Sans"
         font.pixelSize: 14
         textFormat: Text.PlainText
@@ -121,13 +144,13 @@ ApplicationWindow {
         implicitWidth: caption.implicitWidth + 34
         implicitHeight: 40
         radius: 10
-        color: primary ? (hover.hovered ? "#91f7d8" : mint) : (hover.hovered ? "#344252" : "#28333f")
+        color: primary ? (hover.hovered ? "#ff5169" : "#df2442") : (hover.hovered ? "#433942" : "#302d35")
         opacity: enabled ? 1 : .48
         Txt {
             id: caption
             anchors.centerIn: parent
             text: parent.label
-            color: parent.primary ? "#0c302b" : "#edf4ff"
+            color: parent.primary ? "#ffffff" : "#edf4ff"
             font.weight: 600
             font.pixelSize: 13
         }
@@ -139,6 +162,11 @@ ApplicationWindow {
             onTapped: parent.tapped()
         }
         activeFocusOnTab: true
+        Behavior on color {
+            ColorAnimation {
+                duration: 120
+            }
+        }
         Keys.onReturnPressed: tapped()
         Keys.onSpacePressed: tapped()
         border.color: activeFocus ? "white" : "transparent"
@@ -148,8 +176,8 @@ ApplicationWindow {
     }
     component Panel: Rectangle {
         color: card
-        radius: 16
-        border.color: "#29333d"
+        radius: 14
+        border.color: "#302d34"
         Layout.fillWidth: true
     }
     component Title: Txt {
@@ -194,12 +222,12 @@ ApplicationWindow {
     FileDialog {
         id: file
         title: "Выберите файл"
-        onAccepted: run("custom", selectedFile.toString())
+        onAccepted: selectPath(selectedFile)
     }
     FolderDialog {
         id: folder
         title: "Выберите папку"
-        onAccepted: run("custom", selectedFolder.toString())
+        onAccepted: selectPath(selectedFolder)
     }
     MessageDialog {
         id: question
@@ -211,7 +239,7 @@ ApplicationWindow {
         width: 205
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        color: "#151a21"
+        color: "#16161a"
         Row {
             anchors.left: parent.left
             anchors.leftMargin: 25
@@ -223,7 +251,7 @@ ApplicationWindow {
                 height: 34
             }
             Txt {
-                text: "Veyra"
+                text: "Veyera"
                 font.pixelSize: 24
                 font.weight: 700
                 font.letterSpacing: -.8
@@ -241,7 +269,7 @@ ApplicationWindow {
                     width: 175
                     height: 46
                     radius: 11
-                    color: page === index ? "#203b38" : nav.hovered ? "#202832" : "transparent"
+                    color: page === index ? "#3e1d27" : nav.hovered ? "#27262b" : "transparent"
                     Row {
                         anchors.verticalCenter: parent.verticalCenter
                         x: 16
@@ -253,7 +281,7 @@ ApplicationWindow {
                         }
                         Txt {
                             text: modelData
-                            color: page === index ? mint : "#b3bfce"
+                            color: page === index ? accent : "#c3bfc9"
                             font.weight: page === index ? 600 : 500
                         }
                     }
@@ -266,7 +294,7 @@ ApplicationWindow {
                     }
                     activeFocusOnTab: true
                     Keys.onReturnPressed: page = index
-                    border.color: activeFocus ? mint : "transparent"
+                    border.color: activeFocus ? accent : "transparent"
                 }
             }
         }
@@ -282,7 +310,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyra  0.2.0   /   Linux"
+                text: "Veyera  0.3.0   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -293,8 +321,8 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.margins: 32
-        spacing: 21
+        anchors.margins: win.height < 700 ? 23 : 32
+        spacing: win.height < 700 ? 13 : 21
         RowLayout {
             Layout.fillWidth: true
             Txt {
@@ -305,175 +333,152 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
             Btn {
-                label: s.game ? "Игровой режим  ·  Вкл" : "Игровой режим"
+                label: s.game ? "Игровой режим   •   Вкл" : "Игровой режим"
                 primary: s.game
                 onTapped: run("game", s.game ? "off" : "on")
             }
-            Rectangle {
-                radius: 17
-                color: s.valid ? "#18302d" : "#392e20"
-                implicitWidth: dbLabel.width + 40
-                implicitHeight: 32
-                Rectangle {
-                    x: 13
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 7
-                    height: 7
-                    radius: 4
-                    color: s.valid ? mint : "#ffd08c"
-                }
-                Txt {
-                    id: dbLabel
-                    x: 27
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: s.valid ? "Базы актуальны" : "Проверьте базы"
-                    font.pixelSize: 12
-                    color: s.valid ? mint : "#ffd08c"
-                }
-            }
         }
         Panel {
-            visible: page <= 1
-            Layout.preferredHeight: Math.min(230, win.height * .30)
-            clip: true
-            border.color: "#29423f"
+            visible: page === 0
+            Layout.preferredHeight: Math.max(206, Math.min(260, win.height * .315))
+            border.color: "#54242f"
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop {
                     position: 0
-                    color: "#19262b"
+                    color: "#25191e"
                 }
                 GradientStop {
                     position: 1
-                    color: "#12322f"
+                    color: "#47101e"
                 }
             }
             Image {
                 source: "icons/radar.svg"
-                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width * .425
-                height: width * 2 / 3
-                sourceSize.width: 720
+                anchors.right: parent.right
+                height: parent.height - 2
+                width: Math.min(height * 1.92, parent.width * .56)
+                sourceSize.width: 920
                 sourceSize.height: 480
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 28
-                spacing: 10
-                width: parent.width * .61
-                Txt {
-                    text: s.game ? "ИГРОВОЙ РЕЖИМ" : s.busy ? "СКАНИРОВАНИЕ" : s.hits.length ? "ТРЕБУЕТСЯ ВНИМАНИЕ" : s.monitor ? "МОНИТОРИНГ ЗАГРУЗОК" : "ПРОВЕРКА ПО ЗАПРОСУ"
-                    color: mint
-                    font.pixelSize: 11
-                    font.weight: 650
-                    font.letterSpacing: 1.55
+                width: parent.width * .59
+                spacing: 11
+                Row {
+                    spacing: 8
+                    Rectangle {
+                        width: 7
+                        height: 7
+                        radius: 4
+                        color: accent
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Txt {
+                        text: s.game ? "ИГРОВОЙ РЕЖИМ" : s.busy ? "СКАНИРОВАНИЕ" : s.hits.length ? "ТРЕБУЕТСЯ ВНИМАНИЕ" : "СОСТОЯНИЕ ЗАЩИТЫ"
+                        font.pixelSize: 11
+                        font.weight: 650
+                        font.letterSpacing: 1.55
+                        color: "#ff98a4"
+                    }
                 }
                 Txt {
-                    text: s.game ? "Проверки на паузе" : !s.busy && s.hits.length ? "Обнаружено: " + s.hits.length : s.busy ? (s.legacy ? "Идёт проверка системы" : s.current.title || "Запуск проверки") : (s.valid ? "Готово к проверке" : "Проверьте настройки")
-                    font.pixelSize: 25
-                    font.weight: 650
                     width: parent.width
+                    text: s.game ? "Проверки на паузе" : s.busy ? (s.current.title || "Идёт проверка") : s.hits.length ? "Находок: " + s.hits.length : !s.valid ? "Проверьте базы" : s.monitor ? "Загрузки под контролем" : "Проверка по запросу"
+                    font.pixelSize: Math.min(29, win.width * .026)
+                    font.weight: 650
+                    font.letterSpacing: -.8
                 }
                 Txt {
-                    text: s.game ? "Файлов в очереди: " + s.waiting + "  ·  Пауза до выключения режима" : s.busy ? (s.legacy ? "ClamView  ·  Работает в фоне" : "Проверено файлов: " + (s.current.count || 0) + "   •   Находок: " + (s.current.hits || []).length) : s.monitor ? "Downloads   ·   " + (profiles[s.profile] || "Стандарт") + "   ·   В очереди: " + s.waiting : "Обновление баз: " + s.db
-                    color: "#b2c7ca"
                     width: parent.width
-                    font.pixelSize: 13
+                    color: "#cfbfc4"
+                    text: s.game ? "В очереди: " + s.waiting : s.busy ? progressText() : s.hits.length ? "Изучите отчёт перед изоляцией файлов." : s.monitor ? "Новые файлы проверяются после сохранения." : "Фоновая проверка Downloads выключена."
                 }
                 Item {
                     width: 1
-                    height: 1
+                    height: 3
                 }
-                Btn {
-                    label: s.game ? "Возобновить проверки" : s.download ? "Настройки загрузок" : !s.busy && s.hits.length ? "Проверить находки" : s.busy ? (s.legacy ? "Открыть журнал" : "Остановить") : "Быстрая проверка"
-                    primary: true
-                    onTapped: {
-                        if (s.game)
-                            run("game", "off");
-                        else if (s.download)
-                            page = 4;
-                        else if (!s.busy && s.hits.length)
-                            page = 3;
-                        else if (s.legacy)
-                            run("legacy");
-                        else if (s.busy)
-                            confirm("stop", "", "Остановить текущую проверку?");
-                        else
-                            run("quick");
+                Row {
+                    spacing: 10
+                    Btn {
+                        primary: true
+                        label: s.game ? "Возобновить" : s.busy ? "Ход проверки" : s.hits.length ? "К находкам" : "Выбрать проверку"
+                        onTapped: {
+                            if (s.game)
+                                run("game", "off");
+                            else
+                                page = s.hits.length && !s.busy ? 3 : 1;
+                        }
+                    }
+                    Btn {
+                        visible: !s.game && !s.busy && !s.hits.length
+                        label: "Быстрая проверка"
+                        onTapped: run("quick")
                     }
                 }
             }
         }
-        Title {
-            visible: page <= 1
-            text: page === 0 ? "Выберите проверку" : "Область проверки"
-        }
         RowLayout {
-            visible: page <= 1
-            spacing: 12
-            Layout.fillWidth: true
+            visible: page === 0
+            spacing: 13
             Repeater {
-                model: page === 0 ? [0, 1, 2] : [0, 1, 2, 3]
+                model: ["Базы ClamAV", "Мониторинг", "Карантин"]
                 delegate: Panel {
-                    required property int modelData
+                    required property int index
+                    required property string modelData
                     Layout.preferredWidth: 1
-                    implicitHeight: 132
-                    color: over.hovered && !s.busy ? "#222d38" : card
-                    border.color: activeFocus ? mint : "#29333d"
-                    Image {
+                    implicitHeight: 126
+                    color: h.hovered ? "#28242a" : card
+                    border.color: activeFocus ? accent : "#302d34"
+                    Row {
+                        spacing: 9
                         x: 18
-                        y: 18
-                        width: 26
-                        height: 26
-                        source: "icons/" + ["pc", "folder", "file", "bolt"][modelData] + ".svg"
+                        y: 17
+                        Image {
+                            source: "icons/" + ["clock", "folder", "box"][index] + ".svg"
+                            width: 18
+                            height: 18
+                        }
+                        Txt {
+                            text: modelData
+                            font.pixelSize: 13
+                            color: muted
+                        }
                     }
                     Image {
+                        width: 17
+                        height: 17
                         anchors.right: parent.right
                         anchors.rightMargin: 15
-                        y: 20
-                        width: 18
-                        height: 18
-                        opacity: s.busy ? .2 : .8
+                        y: 18
                         source: "icons/arrow.svg"
+                        opacity: .75
                     }
                     Txt {
                         x: 18
-                        y: 61
-                        text: ["Вся система", "Папка", "Файл", "Быстрая"][modelData]
-                        font.pixelSize: 16
+                        y: 50
+                        text: [s.valid ? "Актуальны" : "Проверить", s.game ? "Пауза" : s.monitor ? "Включён" : "Выключен", s.vault.length ? "Файлов: " + s.vault.length : "Пусто"][index]
+                        font.pixelSize: 18
                         font.weight: 600
                     }
                     Txt {
                         x: 18
-                        y: 91
-                        width: parent.width - 24
-                        text: ["Доступные файлы", "С подпапками", "Один объект", "Загрузки и запуск"][modelData]
-                        color: muted
+                        y: 86
                         font.pixelSize: 12
-                    }
-                    function select() {
-                        if (!s.busy) {
-                            if (modelData === 0)
-                                run("full");
-                            if (modelData === 1)
-                                folder.open();
-                            if (modelData === 2)
-                                file.open();
-                            if (modelData === 3)
-                                run("quick");
-                        } else
-                            toast.show("Сначала дождитесь завершения проверки");
+                        color: muted
+                        text: [s.db, s.monitor ? "~/Downloads" : "Открыть настройки", "Находок: " + s.hits.length][index]
                     }
                     HoverHandler {
-                        id: over
-                        cursorShape: s.busy ? Qt.ForbiddenCursor : Qt.PointingHandCursor
+                        id: h
+                        cursorShape: Qt.PointingHandCursor
                     }
                     TapHandler {
-                        onTapped: parent.select()
+                        onTapped: page = index === 2 ? 3 : 4
                     }
                     activeFocusOnTab: true
-                    Keys.onReturnPressed: select()
+                    Keys.onReturnPressed: page = index === 2 ? 3 : 4
                 }
             }
         }
@@ -486,21 +491,214 @@ ApplicationWindow {
             }
             Btn {
                 label: page === 0 ? "Вся история" : "Папка отчётов"
-                onTapped: page === 0 ? page = 2 : run("logs")
+                onTapped: {
+                    if (page === 0)
+                        page = 2;
+                    else
+                        run("logs");
+                }
             }
         }
         Line {
             visible: page === 0
-            property var last: (s.reports || [])[0]
-            heading: last ? last.title : s.busy ? "Ожидаем результат" : "Проверок пока нет"
-            detail: last ? last.date + "   ·   " + last.status : "Здесь появится сводка после завершения проверки"
+            property var last: s.reports[0]
+            heading: last ? last.title + "   ·   " + last.status : "Проверок пока нет"
+            detail: last ? last.date + "     /     Файлов: " + last.count + "     /     Предупреждений: " + last.errors : "Результат появится здесь"
             button: last ? "Отчёт" : ""
             onTapped: details(0)
         }
-        Line {
+        ColumnLayout {
             visible: page === 1
-            heading: "Проверка без удаления"
-            detail: "Перетащите файл или папку в окно. Для изоляции потребуется подтверждение."
+            spacing: 14
+            Layout.fillHeight: true
+            Panel {
+                visible: s.busy || s.game
+                implicitHeight: 108
+                Column {
+                    x: 20
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 5
+                    width: parent.width - 190
+                    Title {
+                        text: s.game ? "Проверки приостановлены" : s.current.title || "Запуск проверки"
+                    }
+                    Txt {
+                        color: muted
+                        text: s.game ? "Новые файлы ждут в очереди" : progressText()
+                    }
+                    Txt {
+                        visible: s.busy && !s.game
+                        width: parent.width
+                        color: "#ffc5c9"
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                        text: s.current.file || (s.current.count ? "Обработка файлов…" : "Загрузка баз и подготовка…")
+                    }
+                }
+                Btn {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    label: s.game ? "Продолжить" : s.legacy ? "Журнал" : s.download ? "Настройки" : "Остановить"
+                    onTapped: {
+                        if (s.game)
+                            run("game", "off");
+                        else if (s.legacy)
+                            run("legacy");
+                        else if (s.download)
+                            page = 4;
+                        else
+                            confirm("stop", "", "Остановить текущую проверку?");
+                    }
+                }
+            }
+            Title {
+                text: s.busy ? "Область следующей проверки" : "Что проверить?"
+            }
+            Repeater {
+                model: ["Быстрая проверка", "Полная проверка", "Выборочная проверка"]
+                delegate: Panel {
+                    required property int index
+                    required property string modelData
+                    implicitHeight: win.height < 700 || s.busy || s.game ? 74 : 92
+                    color: choice === index ? "#301c23" : hov.hovered ? "#27252b" : card
+                    border.color: choice === index ? "#ed4054" : activeFocus ? accent : "#333139"
+                    Rectangle {
+                        x: 18
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 42
+                        height: 42
+                        radius: 12
+                        color: choice === index ? "#57222d" : "#2d2b32"
+                        Image {
+                            width: 23
+                            height: 23
+                            anchors.centerIn: parent
+                            source: "icons/" + ["bolt", "pc", "folder"][index] + ".svg"
+                        }
+                    }
+                    Column {
+                        x: 78
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 5
+                        width: parent.width - 143
+                        Txt {
+                            text: modelData
+                            font.weight: 600
+                            font.pixelSize: 16
+                        }
+                        Txt {
+                            width: parent.width
+                            color: muted
+                            font.pixelSize: 13
+                            text: ["Загрузки, приложения, автозапуск и временные файлы", "Доступные системные и личные файлы без /mnt и /media", "Файл или папка со всеми вложенными каталогами"][index]
+                        }
+                    }
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 22
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 19
+                        height: 19
+                        radius: 10
+                        color: "transparent"
+                        border.width: 2
+                        border.color: choice === index ? accent : "#676572"
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 9
+                            height: 9
+                            radius: 5
+                            color: accent
+                            visible: index === choice
+                        }
+                    }
+                    HoverHandler {
+                        id: hov
+                        cursorShape: Qt.PointingHandCursor
+                    }
+                    TapHandler {
+                        onTapped: choice = index
+                    }
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: choice = index
+                }
+            }
+            RowLayout {
+                visible: choice === 2
+                spacing: 10
+                Btn {
+                    label: "Файл"
+                    onTapped: file.open()
+                }
+                Btn {
+                    label: "Папка"
+                    onTapped: folder.open()
+                }
+                Txt {
+                    Layout.fillWidth: true
+                    elide: Text.ElideMiddle
+                    color: muted
+                    text: targetPath ? decodeURIComponent(targetPath.replace(/^file:\/\//, "")) : "Перетащите объект сюда"
+                }
+            }
+            Panel {
+                visible: !s.busy && !s.game && choice !== 2
+                implicitHeight: 76
+                color: "#17171c"
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 9
+                    Txt {
+                        text: "Нагрузка"
+                        Layout.fillWidth: true
+                        font.weight: 550
+                    }
+                    Repeater {
+                        model: profiles
+                        delegate: Btn {
+                            required property int index
+                            required property string modelData
+                            label: modelData + "  " + [25, 60, 100][index] + "%"
+                            primary: s.profile === index
+                            onTapped: run("profile", String(index))
+                        }
+                    }
+                }
+            }
+            Item {
+                Layout.fillHeight: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Column {
+                    spacing: 5
+                    Txt {
+                        text: "Профиль: " + (profiles[s.profile] || "Стандарт")
+                        font.weight: 550
+                    }
+                    Txt {
+                        text: "Файлы не удаляются автоматически"
+                        font.pixelSize: 12
+                        color: muted
+                    }
+                }
+                Item {
+                    Layout.fillWidth: true
+                }
+                Btn {
+                    primary: true
+                    label: s.busy ? "Проверка идёт" : s.game ? "На паузе" : choice === 2 && !targetPath ? "Выбрать файл" : "Запустить проверку"
+                    enabled: !s.busy && !s.game
+                    onTapped: {
+                        if (choice === 2 && !targetPath)
+                            file.open();
+                        else
+                            run(["quick", "full", "custom"][choice], choice === 2 ? targetPath : "");
+                    }
+                }
+            }
         }
         ScrollView {
             id: scroll
@@ -546,7 +744,7 @@ ApplicationWindow {
                 Line {
                     visible: page === 3 && !s.hits.length
                     heading: "Нет записей об угрозах"
-                    detail: "Здесь отображаются находки из отчётов Veyra"
+                    detail: "Здесь отображаются находки из отчётов Veyera"
                 }
                 Title {
                     visible: page === 3
@@ -565,7 +763,7 @@ ApplicationWindow {
                 Line {
                     visible: page === 3 && !s.vault.length
                     heading: "Карантин пуст"
-                    detail: "Veyra не перемещает файлы автоматически"
+                    detail: "Veyera не перемещает файлы автоматически"
                 }
                 Title {
                     visible: page === 4
@@ -643,14 +841,22 @@ ApplicationWindow {
                         text: "Час запуска"
                         color: muted
                     }
-                    SpinBox {
+                    Btn {
+                        label: "−"
+                        onTapped: hr.value = (hr.value + 23) % 24
+                    }
+                    Txt {
                         id: hr
-                        from: 0
-                        to: 23
-                        value: s.hour >= 0 ? s.hour : 12
+                        property int value: s.hour >= 0 ? s.hour : 12
+                        text: String(value).padStart(2, "0") + ":00"
+                        font.weight: 600
                     }
                     Btn {
-                        label: "Применить"
+                        label: "+"
+                        onTapped: hr.value = (hr.value + 1) % 24
+                    }
+                    Btn {
+                        label: s.hour >= 0 ? "Применить" : "Включить по времени"
                         onTapped: run("schedule", String(hr.value))
                     }
                 }
@@ -663,14 +869,14 @@ ApplicationWindow {
         }
         Item {
             Layout.fillHeight: true
-            visible: page <= 1
+            visible: page === 0
         }
     }
     DropArea {
         anchors.fill: parent
         onDropped: drop => {
             if (drop.hasUrls && drop.urls.length === 1)
-                run("custom", drop.urls[0].toString());
+                selectPath(drop.urls[0]);
             else
                 toast.show("Выберите один объект");
         }
@@ -679,7 +885,7 @@ ApplicationWindow {
         id: toast
         visible: false
         radius: 12
-        color: "#354352"
+        color: "#493039"
         width: Math.min(win.width - 60, notice.implicitWidth + 36)
         height: notice.height + 26
         anchors.horizontalCenter: parent.horizontalCenter

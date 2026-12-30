@@ -111,3 +111,11 @@ class Interface(unittest.TestCase):
         QTest.qWait(60)
         self.assertFalse(self.window.isVisible())
         self.window.setProperty("trayActive", False)
+
+    def test_continue(self):
+        self.api.data.update(resume="Полная проверка")
+        self.api.changed.emit()
+        self.window.setProperty("page", 1)
+        QTest.qWait(70)
+        self.click(955, 130)
+        self.assertEqual(self.api.calls, [("resume", "")])

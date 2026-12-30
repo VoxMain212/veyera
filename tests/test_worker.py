@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import engine
 import events
-import preferences
 import power
+import preferences
 
 
 @unittest.skipUnless(shutil.which("clamscan"), "needs clamscan")
@@ -83,3 +83,81 @@ class TestWorker(unittest.TestCase):
     def test_gone_before_scan(self):
         with self.assertRaises(ValueError):
             engine.run("usb", [str(self.drive), "41"])
+
+    def test_resume_across_restart(self):
+        import threading
+
+        import planner
+
+        engine.setup()
+        extra = self.drive / "extra"
+        extra.write_text("changed later")
+        saved = dict(mode="custom", paths=[str(self.drive)], key="checkpoint")
+        engine.write(engine.ROOT / "resume.json", saved)
+        with patch("planner.generation", return_value="fixture"):
+            plan = planner.Plan(dict(saved, excluded=[]))
+            plan.enable_resume(saved["key"])
+            plan.prepare(lambda: None, threading.Event())
+            for path in (self.sample, extra):
+                plan.observe("Scanning " + str(path))
+                plan.observe(str(path) + ": OK")
+            plan.close(False)
+            extra.write_text("changed content")
+            engine.run("usb", [str(self.drive), "42"])
+            self.assertEqual(engine.pending(), saved)
+            engine.run("resume", [])
+            row = engine.read(sorted(self.reports.glob("*.json"))[-1])
+            self.assertEqual((row["resumed"], row["done"], row["count"]), (1, 1, 1))
+            self.assertFalse(engine.pending())
+            self.assertFalse((engine.ROOT / "resume.sqlite").exists())
+
+    def test_archive_limit(self):
+        import zipfile
+
+        archive = self.drive / "demo.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            for n in range(8):
+                z.writestr(str(n) + ".txt", "Example clean fixture " + str(n) * 120)
+        original = engine.arguments
+
+        def reduced(*args):
+            cmd = original(*args)
+            cmd[cmd.index("--max-files=10000")] = "--max-files=2"
+            return cmd
+
+        with patch("engine.arguments", reduced):
+            engine.run("custom", [str(archive)], manual=True)
+        row = engine.read(next(self.reports.glob("*.json")))
+        self.assertIn("Heuristics.Limits.Exceeded.MaxFiles", row.get("limits", {}), row)
+        self.assertEqual(row["hits"], [])
+        engine.run("retry", row["retry"])
+        retry = engine.read(sorted(self.reports.glob("*.json"))[-1])
+        self.assertEqual(retry["status"], "Угроз не найдено")
+
+    def test_manual_stop_then_resume(self):
+        import planner
+
+        second = self.drive / "second.txt"
+        second.write_text("Another ordinary file to scan")
+        original = planner.Plan.observe
+        interrupted = False
+
+        def stop_after_one(plan, line):
+            nonlocal interrupted
+            original(plan, line)
+            if plan.row["done"] == 1 and not interrupted:
+                interrupted = True
+                signal.raise_signal(signal.SIGTERM)
+
+        with patch("planner.generation", return_value="fixture"):
+            with patch.object(planner.Plan, "observe", stop_after_one):
+                engine.run("custom", [str(self.drive)], manual=True)
+            self.assertEqual(engine.pending()["mode"], "custom")
+            self.assertEqual(
+                engine.read(next(self.reports.glob("*.json")))["status"], "Остановлено"
+            )
+            engine.run("resume", [])
+            row = engine.read(sorted(self.reports.glob("*.json"))[-1])
+            self.assertGreaterEqual(row["resumed"], 1)
+            self.assertEqual(row["resumed"] + row["done"], 2)
+            self.assertFalse(engine.pending())

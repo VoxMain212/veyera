@@ -1,0 +1,22 @@
+name: Linux tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+      QT_QPA_PLATFORMTHEME: basic
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clamav fonts-noto-core libegl1 libgl1 libxkbcommon0
+          python3 -m venv .venv
+          .venv/bin/pip install PySide6-Essentials==6.9.3
+      - run: .venv/bin/python -m unittest discover -s tests -v

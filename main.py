@@ -197,7 +197,12 @@ class Backend(QObject):
             options = {key: pref.get(key) for key in pref.DEFAULTS}
             state = e.read(events.STATE, {})
             dismissed = e.read(e.ROOT / "dismissed.json", [])
+            saved = e.pending()
             options.update(
+                resume=e.TITLES.get(saved.get("mode"), ""),
+                resumePath=saved["paths"][0]
+                if saved.get("mode") == "custom" and saved["paths"]
+                else "",
                 manual=power.GAME.exists(),
                 detected=power.automatic(),
                 ram=power.ram(),
@@ -318,7 +323,14 @@ class Backend(QObject):
                 power.profile(int(arg))
             elif op == "guard":
                 guard.configure(arg == "on")
-            elif op in ("quick", "custom", "full", "retry"):
+            elif op == "discard":
+                if self.data.get("busy"):
+                    raise ValueError("Уже идёт проверка")
+                try:
+                    e.run("discard", [])
+                except SystemExit:
+                    raise ValueError("Уже идёт проверка")
+            elif op in ("quick", "custom", "full", "retry", "resume"):
                 if power.paused():
                     raise ValueError("Отключите игровой режим для запуска проверки")
                 if not Path("/usr/bin/clamscan").exists():
@@ -336,7 +348,17 @@ class Backend(QObject):
                         raise ValueError("Исходные файлы больше недоступны")
                 else:
                     paths = [QUrl(arg).toLocalFile()] if arg else []
-                e.targets(op, paths)
+                if op == "resume":
+                    saved = e.pending()
+                    if not saved:
+                        raise ValueError("Нет незавершённой проверки")
+                    e.targets(saved["mode"], saved["paths"])
+                else:
+                    if op in e.MANUAL and e.pending():
+                        raise ValueError(
+                            "На вкладке «Проверка» продолжите или сбросьте сохранённую проверку"
+                        )
+                    e.targets(op, paths)
                 res = sp.run(
                     [
                         "systemd-run",
@@ -349,6 +371,7 @@ class Backend(QObject):
                         "--",
                         "/usr/bin/python3",
                         str(BASE / "engine.py"),
+                        "--manual",
                         op,
                         *paths,
                     ],

@@ -219,3 +219,38 @@ class V04(unittest.TestCase):
         self.assertTrue(events.steam_active(pid.parent, self.base))
         (pid / "cmdline").write_bytes(b"reaper\0unrelated\0")
         self.assertFalse(events.steam_active(pid.parent, self.base))
+
+    def test_checkpoint_invalidated(self):
+        def start():
+            p = planner.Plan(dict(mode="custom", paths=[str(self.files)], excluded=[]))
+            p.enable_resume("id")
+            p.prepare(lambda: None, threading.Event())
+            return p
+
+        for outcome in (" ERROR", " Test FOUND", " OK"):
+            p = start()
+            self.assertEqual(p.row["total"], 1)
+            p.observe("Scanning " + str(self.target))
+            p.observe(str(self.target) + ":" + outcome)
+            p.close(False)
+        self.gen.return_value = "updated"
+        p = start()
+        self.assertEqual(p.row["total"], 1)
+        p.close(True)
+
+    def test_eta_excludes_pause_and_weights_large_file(self):
+        for i in range(2):
+            (self.files / str(i)).write_text("data")
+        big = self.files / "large"
+        big.write_bytes(b"a" * 1024**2)
+        p = self.plan("full")
+        p.start = 10
+        with patch("planner.time.monotonic", side_effect=[11, 71, 72, 73, 74]):
+            p.pause(True)
+            p.pause(False)
+            for path in p.list.read_text().splitlines():
+                if path != str(big):
+                    p.observe("Scanning " + path)
+                    p.observe(path + ": OK")
+        self.assertAlmostEqual(p.row["eta"], 23, delta=1)
+        p.close(False)

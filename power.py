@@ -83,13 +83,15 @@ def game(active):
         GAME.unlink(missing_ok=True)
 
 
-def supervise(proc, done):
+def supervise(proc, done, on_pause=None):
     suspended = False
     while not done.is_set() and proc.poll() is None:
         desired = paused()
         if desired != suspended:
             proc.send_signal(signal.SIGSTOP if desired else signal.SIGCONT)
             suspended = desired
+            if on_pause:
+                on_pause(desired)
         done.wait(0.6)
 
 

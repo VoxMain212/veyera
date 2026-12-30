@@ -120,13 +120,13 @@ ApplicationWindow {
                         color: "#131317"
                     }
                     padding: 14
-                    text: "Из кэша: " + (summary.entry.cached || 0) + "   ·   Исключено: " + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + "\n\nОбласть проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
+                    text: "Проверено ранее: " + (summary.entry.resumed || 0) + "   ·   Из кэша: " + (summary.entry.cached || 0) + "   ·   Исключено: " + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + "\n\nОбласть проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
                 }
             }
             Btn {
                 visible: (summary.entry.retry || []).length > 0
                 enabled: !s.busy && !s.game
-                label: "Повторить с увеличенным лимитом времени"
+                label: "Повторить с повышенными лимитами"
                 onTapped: {
                     run("retry", summary.entry.key);
                     summary.close();
@@ -336,7 +336,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyera  0.4.0   /   Linux"
+                text: "Veyera  0.4.1   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -631,15 +631,53 @@ ApplicationWindow {
                     }
                 }
             }
+            Panel {
+                visible: !s.busy && !s.game && !!s.resume
+                implicitHeight: 76
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Txt {
+                            text: "Незавершённая проверка"
+                            font.weight: 600
+                        }
+                        Txt {
+                            Layout.fillWidth: true
+                            color: muted
+                            elide: Text.ElideMiddle
+                            text: s.resumePath || s.resume || ""
+                        }
+                    }
+                    Btn {
+                        label: "Сбросить"
+                        onTapped: confirm("discard", "", "Удалить сохранённый прогресс? Файлы и отчёты останутся на месте.")
+                    }
+                    Btn {
+                        primary: true
+                        label: "Продолжить"
+                        onTapped: run("resume")
+                    }
+                }
+            }
             Title {
-                text: s.busy ? "Область следующей проверки" : "Что проверить?"
+                text: s.busy ? "Область следующей проверки" : s.resume && !s.game ? "Как продолжить" : "Что проверить?"
+            }
+            Txt {
+                visible: !!s.resume && !s.busy && !s.game
+                Layout.fillWidth: true
+                color: muted
+                wrapMode: Text.WordWrap
+                text: "Veyera заново найдёт файлы и проверит новые, изменённые и пропущенные. После обновления баз проверка начнётся заново.\n\nЧтобы выбрать другую область, сбросьте сохранённый прогресс."
             }
             Repeater {
-                model: ["Быстрая проверка", "Полная проверка", "Выборочная проверка"]
+                model: s.resume && !s.busy && !s.game ? [] : ["Быстрая проверка", "Полная проверка", "Выборочная проверка"]
                 delegate: Panel {
                     required property int index
                     required property string modelData
-                    implicitHeight: win.height < 700 || s.busy || s.game ? 74 : 92
+                    implicitHeight: win.height < 700 || s.busy || s.game || s.resume ? 74 : 92
                     color: choice === index ? "#301c23" : hov.hovered ? "#27252b" : card
                     border.color: choice === index ? "#ed4054" : activeFocus ? accent : "#333139"
                     Rectangle {
@@ -704,7 +742,7 @@ ApplicationWindow {
                 }
             }
             RowLayout {
-                visible: choice === 2
+                visible: choice === 2 && (!s.resume || s.busy || s.game)
                 spacing: 10
                 Btn {
                     label: "Файл"
@@ -722,7 +760,7 @@ ApplicationWindow {
                 }
             }
             Panel {
-                visible: !s.busy && !s.game && choice !== 2
+                visible: !s.busy && !s.game && !s.resume && choice !== 2
                 implicitHeight: 76
                 color: "#17171c"
                 RowLayout {
@@ -769,6 +807,7 @@ ApplicationWindow {
                 Btn {
                     primary: true
                     label: s.busy ? "Проверка идёт" : s.game ? "На паузе" : choice === 2 && !targetPath ? "Выбрать файл" : "Запустить проверку"
+                    visible: !s.resume || s.busy || s.game
                     enabled: !s.busy && !s.game
                     onTapped: {
                         if (choice === 2 && !targetPath)

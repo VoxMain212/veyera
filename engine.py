@@ -124,7 +124,8 @@ def arguments(paths, mode="full", excluded=()):
         "--verbose",
         "--alert-exceeds-max=yes",
         "--max-filesize=512M",
-        "--max-scansize=1536M",
+        "--max-scansize=3584M" if mode == "retry" else "--max-scansize=1536M",
+        "--max-files=30000" if mode == "retry" else "--max-files=10000",
         "--max-scantime=1800000" if mode == "retry" else "--max-scantime=900000",
         "--stdout",
         "--follow-dir-symlinks=0",
@@ -193,6 +194,8 @@ def update(row, line):
     if line.endswith(" FOUND"):
         path, _, sig = line[:-6].rpartition(": ")
         if sig.startswith("Heuristics.Limits.Exceeded"):
+            limits = row.setdefault("limits", {})
+            limits[sig] = limits.get(sig, 0) + 1
             row["last_limit"] = path
             retry = row.setdefault("retry", [])
             if len(retry) < 30 and path not in retry:
@@ -200,11 +203,17 @@ def update(row, line):
             row["errors"] += 1
             if len(row["warnings"]) < 30:
                 reason = {
+                    "MaxFiles": "число вложенных файлов",
+                    "EmailHeaderBytes": "размер заголовков письма",
+                    "EmailHeaders": "число заголовков письма",
+                    "EmailLineFoldCnt": "переносы строк письма",
+                    "EmailMIMEArguments": "параметры MIME",
+                    "EmailMIMEPartsPerMessage": "число частей MIME",
                     "MaxFileSize": "размер файла",
                     "MaxScanSize": "объём распакованных данных",
                     "MaxRecursion": "глубина архива",
                     "MaxScanTime": "время анализа",
-                }.get(sig.split(".")[-1], "лимит анализа")
+                }.get(sig.split(".")[-1], sig)
                 row["warnings"].append(f"Проверен частично ({reason}): {path}")
             return
         hit = {"path": path, "signature": sig}
@@ -255,7 +264,7 @@ def verdict(row, rc, stopped=False):
         return "Ошибка сканера"
     if row["errors"] or row.get("skipped"):
         return "Проверено частично" if row["count"] else "Не удалось проверить"
-    if not row["count"] and row.get("cached"):
+    if not row["count"] and (row.get("cached") or row.get("resumed")):
         return "Без изменений"
     if not row["count"] and row.get("omitted"):
         return "Исключено из проверки"
@@ -299,7 +308,28 @@ def display_report(data):
     )
 
 
-def run(mode, paths):
+MANUAL = ("quick", "full", "custom")
+
+
+def pending():
+    data = read(ROOT / "resume.json")
+    if (
+        isinstance(data, dict)
+        and data.get("mode") in MANUAL
+        and isinstance(data.get("key"), str)
+        and isinstance(data.get("paths"), list)
+        and all(isinstance(p, str) for p in data["paths"])
+    ):
+        return data
+    return {}
+
+
+def clear_progress():
+    (ROOT / "resume.json").unlink(missing_ok=True)
+    (ROOT / "resume.sqlite").unlink(missing_ok=True)
+
+
+def run(mode, paths, manual=False):
     setup()
     with (ROOT / "lock").open("a") as lock:
         try:
@@ -308,12 +338,22 @@ def run(mode, paths):
             sys.exit(75)
         previous = signal.getsignal(signal.SIGTERM)
         try:
-            return scan_locked(mode, paths)
+            if mode == "discard":
+                clear_progress()
+                return
+            return scan_locked(mode, paths, manual)
         finally:
             signal.signal(signal.SIGTERM, previous)
 
 
-def scan_locked(mode, paths):
+def scan_locked(mode, paths, manual=False):
+    saved = pending()
+    continuing = mode == "resume"
+    if continuing:
+        if not saved:
+            raise ValueError("Нет незавершённой проверки")
+        mode, paths = saved["mode"], saved["paths"]
+    checkpoint = continuing or (manual and mode in MANUAL and not saved)
     if legacy():
         raise RuntimeError("Идёт другая проверка")
     if mode == "downloads":
@@ -363,6 +403,11 @@ def scan_locked(mode, paths):
     publish()
     rc = 0
     try:
+        if checkpoint:
+            if not continuing:
+                saved = dict(mode=mode, paths=paths, key=key)
+                write(ROOT / "resume.json", saved)
+            plan.enable_resume(saved["key"])
         plan.prepare(publish, done)
         if row["total"] and not done.is_set():
             cmd = arguments([], mode)[:-1]
@@ -383,7 +428,7 @@ def scan_locked(mode, paths):
             if done.is_set():
                 stop()
             threading.Thread(
-                target=power.supervise, args=(proc, done), daemon=True
+                target=power.supervise, args=(proc, done, plan.pause), daemon=True
             ).start()
             last = start - 2
             with proc:
@@ -423,6 +468,12 @@ def scan_locked(mode, paths):
     row["seconds"] = int(time.monotonic() - start)
     row.pop("file", None)
     write(REPORTS / (key + ".json"), row)
+    if (
+        checkpoint
+        and row.get("exit_code") in (0, 1, 2)
+        and row["status"] not in ("Остановлено", "Ошибка сканера", "Ошибка запуска")
+    ):
+        clear_progress()
     CURRENT.unlink(missing_ok=True)
     if (
         mode != "downloads"
@@ -433,4 +484,6 @@ def scan_locked(mode, paths):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], sys.argv[2:])
+    manual = sys.argv[1] == "--manual"
+    args = sys.argv[2:] if manual else sys.argv[1:]
+    run(args[0], args[1:], manual)

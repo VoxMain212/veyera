@@ -168,6 +168,14 @@ class Backend(QObject):
             running = legacy or bool(service) or down
             self.service = service
             current = e.read(e.CURRENT, {}) if (service or down) else {}
+            if current:
+                try:
+                    started = current.get(
+                        "started", e.CURRENT.stat().st_mtime - current.get("seconds", 0)
+                    )
+                    current["elapsed"] = max(0, int(time.time() - started))
+                except OSError:
+                    pass
             if (
                 not running
                 and self.data.get("monitor") == monitor
@@ -187,7 +195,7 @@ class Backend(QObject):
             for p in sorted(e.REPORTS.glob("*.json"), reverse=True)[:100]:
                 r = e.read(p)
                 if r:
-                    self.records.append(dict(r, log=str(p)))
+                    self.records.append(dict(e.display_report(r), log=str(p)))
             old = report()
             if old and not legacy:
                 self.records.append(old)
@@ -235,14 +243,25 @@ class Backend(QObject):
                 power.profile(int(arg))
             elif op == "guard":
                 guard.configure(arg == "on")
-            elif op in ("quick", "custom", "full"):
+            elif op in ("quick", "custom", "full", "retry"):
                 if power.GAME.exists():
                     raise ValueError("Отключите игровой режим для запуска проверки")
-                if not self.valid and not Path("/usr/bin/clamscan").exists():
+                if not Path("/usr/bin/clamscan").exists():
                     raise ValueError("Установите ClamAV")
                 if self.data.get("busy"):
                     raise ValueError("Уже идёт проверка")
-                paths = [QUrl(arg).toLocalFile()] if arg else []
+                if op == "retry":
+                    report = next((r for r in self.records if r.get("key") == arg), {})
+                    paths = [
+                        p
+                        for p in report.get("retry", [])
+                        if Path(p).is_file() and not Path(p).is_symlink()
+                    ]
+                    if not paths:
+                        raise ValueError("Исходные файлы больше недоступны")
+                    op = "custom"
+                else:
+                    paths = [QUrl(arg).toLocalFile()] if arg else []
                 e.targets(op, paths)
                 res = sp.run(
                     [
@@ -265,7 +284,16 @@ class Backend(QObject):
                 if res.returncode:
                     raise RuntimeError(res.stderr)
             elif op == "stop" and self.service:
-                e.ctl("stop", "--no-block", self.service)
+                stopped = e.ctl("stop", "--no-block", self.service)
+                if stopped.returncode:
+                    raise RuntimeError(stopped.stderr)
+            elif op == "refresh":
+                self.last = -100
+                self.refresh()
+                self.message.emit(
+                    "FreshClam работает" if self.auto else "Проверьте службу FreshClam"
+                )
+                return
             elif op == "schedule":
                 schedule(int(arg))
             elif op == "isolate":

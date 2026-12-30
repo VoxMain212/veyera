@@ -75,20 +75,39 @@ def targets(mode, paths):
             ".local/share/applications",
         ]
         return [str(HOME / p) for p in folders if (HOME / p).is_dir()] + ["/tmp"]
+    if mode == "custom":
+        for path in paths:
+            p = Path(path)
+            if p.is_symlink():
+                raise ValueError("Выберите исходный файл вместо символической ссылки")
+            if not (p.is_file() or p.is_dir()):
+                raise ValueError("Файл или папка недоступны")
+            if p.resolve().is_relative_to(ROOT) or p.resolve().parts[1:2] in [
+                (x,) for x in ("proc", "sys", "dev", "run", ".snapshots")
+            ]:
+                raise ValueError("Этот путь исключён из проверки")
     if not paths or not all(Path(p).is_absolute() and Path(p).exists() for p in paths):
         raise ValueError("Выберите существующий файл или папку")
     return paths
 
 
-def arguments(paths):
+def arguments(paths, mode="full"):
     return [
         "/usr/bin/clamscan",
         "--recursive",
+        "--verbose",
         "--alert-exceeds-max=yes",
+        "--max-filesize=512M",
+        "--max-scansize=1536M",
+        "--max-scantime=300000",
         "--stdout",
         "--follow-dir-symlinks=0",
         "--follow-file-symlinks=0",
-        "--exclude-dir=^/(proc|sys|dev|run|mnt|media|[.]snapshots)(/|$)",
+        (
+            "--exclude-dir=^/(proc|sys|dev|run|[.]snapshots)(/|$)"
+            if mode == "custom"
+            else "--exclude-dir=^/(proc|sys|dev|run|mnt|media|[.]snapshots)(/|$)"
+        ),
         "--exclude-dir=^" + re.escape(str(ROOT)) + "(/|$)",
         "--",
         *paths,
@@ -141,14 +160,27 @@ def restore(key):
 
 
 def update(row, line):
+    if line.startswith("Scanning /"):
+        row["file"] = line.removeprefix("Scanning ")
+        return
     if line.endswith(" FOUND"):
         path, _, sig = line[:-6].rpartition(": ")
         if sig.startswith("Heuristics.Limits.Exceeded"):
+            row["last_limit"] = path
+            retry = row.setdefault("retry", [])
+            if len(retry) < 30 and path not in retry:
+                retry.append(path)
             row["errors"] += 1
             if len(row["warnings"]) < 30:
-                row["warnings"].append("Превышен лимит ClamAV: " + path)
+                reason = {
+                    "MaxFileSize": "размер файла",
+                    "MaxScanSize": "объём распакованных данных",
+                    "MaxRecursion": "глубина архива",
+                    "MaxScanTime": "время анализа",
+                }.get(sig.split(".")[-1], "лимит анализа")
+                row["warnings"].append(f"Проверен частично ({reason}): {path}")
             return
-        hit = dict(path=path, signature=sig)
+        hit = {"path": path, "signature": sig}
         try:
             hit["identity"] = identity(Path(path))
         except (ValueError, OSError):
@@ -158,10 +190,60 @@ def update(row, line):
         row["count"] += 1
     elif line.startswith("Scanned files:") and line[14:].strip().isdigit():
         row["count"] = int(line[14:])
-    elif "ERROR" in line or "WARNING:" in line or "Permission denied" in line:
+    elif line.startswith("Total errors:") and line.split(":")[-1].strip().isdigit():
+        row["errors"] = max(row["errors"], int(line.split(":")[-1]))
+    elif line.endswith(": Virus(es) detected ERROR") and (
+        line.removesuffix(": Virus(es) detected ERROR") == row.get("last_limit")
+        or any(line == h["path"] + ": Virus(es) detected ERROR" for h in row["hits"])
+    ):
+        return
+    elif line.endswith(" ERROR") or line.startswith(
+        ("ERROR:", "WARNING:", "LibClamAV Warning:", "LibClamAV Error:")
+    ):
         row["errors"] += 1
         if len(row["warnings"]) < 30:
             row["warnings"].append(line[:500])
+
+
+def verdict(row, rc, stopped=False):
+    if stopped:
+        return "Остановлено"
+    if row["hits"]:
+        return "Обнаружения"
+    if rc not in (0, 1, 2) or (rc and not row["errors"]):
+        return "Ошибка сканера"
+    if row["errors"]:
+        return "Проверено частично" if row["count"] else "Не удалось проверить"
+    if not row["count"]:
+        return "Нет файлов для проверки"
+    return "Угроз не найдено"
+
+
+def display_report(data):
+    # Older builds recorded the scan-limit notice and its companion error separately.
+    warnings = data.get("warnings", [])
+    prefix = "Превышен лимит ClamAV: "
+    if (
+        data.get("status") != "Ошибка"
+        or data.get("hits")
+        or not warnings
+        or len(warnings) != data.get("errors")
+        or len(warnings) % 2
+    ):
+        return data
+    for first, second in zip(warnings[::2], warnings[1::2]):
+        if (
+            not first.startswith(prefix)
+            or second != first[len(prefix) :] + ": Virus(es) detected ERROR"
+        ):
+            return data
+    return dict(
+        data,
+        status="Проверено частично",
+        warnings=warnings[::2],
+        retry=[w[len(prefix) :] for w in warnings[::2]],
+        errors=len(warnings) // 2,
+    )
 
 
 def run(mode, paths):
@@ -182,6 +264,7 @@ def run(mode, paths):
     start = time.monotonic()
     key = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     row = dict(
+        started=time.time(),
         key=key,
         date=dt.datetime.now().strftime("%d.%m.%Y  %H:%M"),
         mode=mode,
@@ -208,8 +291,11 @@ def run(mode, paths):
     try:
         while power.GAME.exists():
             time.sleep(1)
+        cmd = arguments(paths, mode)
+        if Path("/usr/bin/stdbuf").is_file():
+            cmd = ["/usr/bin/stdbuf", "-oL", *cmd]
         proc = sp.Popen(
-            arguments(paths),
+            cmd,
             stdout=sp.PIPE,
             stderr=sp.STDOUT,
             text=True,
@@ -218,7 +304,7 @@ def run(mode, paths):
         )
         signal.signal(signal.SIGTERM, stop)
         threading.Thread(target=power.supervise, args=(proc, done), daemon=True).start()
-        last = start
+        last = start - 2
         with proc:
             for line in proc.stdout:
                 update(row, line.rstrip())
@@ -228,28 +314,26 @@ def run(mode, paths):
                     row["seconds"] = int(now - start)
                     write(CURRENT, row)
             rc = proc.wait()
-        row["status"] = (
-            "Остановлено"
-            if stopped
-            else "Ошибка"
-            if rc not in (0, 1)
-            else "Обнаружения"
-            if row["hits"] or (rc and not row["errors"])
-            else "Есть пропуски"
-            if row["errors"] or not row["count"]
-            else "Угроз не найдено"
-        )
+        row.pop("last_limit", None)
+        row["exit_code"] = rc
+        row["status"] = verdict(row, rc, stopped)
+        if row["status"] == "Ошибка сканера":
+            row["warnings"].append(
+                f"ClamAV завершился с кодом {rc}. Проверьте базы и свободную память."
+            )
+            row["errors"] += 1
     except OSError as e:
         row["status"] = "Ошибка запуска"
         row["warnings"].append(str(e))
     done.set()
     row["seconds"] = int(time.monotonic() - start)
+    row.pop("file", None)
     write(REPORTS / (key + ".json"), row)
     CURRENT.unlink(missing_ok=True)
     if (mode != "downloads" or row["status"] != "Угроз не найдено") and Path(
         "/usr/bin/notify-send"
     ).exists():
-        sp.run(["/usr/bin/notify-send", "Veyra", row["status"]])
+        sp.run(["/usr/bin/notify-send", "Veyera", row["status"]])
 
 
 if __name__ == "__main__":

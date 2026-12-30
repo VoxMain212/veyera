@@ -12,6 +12,7 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
+import access
 import engine as e
 import events
 import guard
@@ -136,6 +137,7 @@ class Backend(QObject):
         try:
             if time.monotonic() - self.last > 45 or not self.data:
                 self.last = time.monotonic()
+                self.access = access.active()
                 self.auto = enabled("clamav-freshclam.service")
                 self.hour = (
                     e.read(e.ROOT / "hour.json", 0)
@@ -199,6 +201,9 @@ class Backend(QObject):
             dismissed = e.read(e.ROOT / "dismissed.json", [])
             saved = e.pending()
             options.update(
+                onAccess=self.access,
+                failedFolders=status.get("failed", 0),
+                watched=status.get("watched", 0),
                 resume=e.TITLES.get(saved.get("mode"), ""),
                 resumePath=saved["paths"][0]
                 if saved.get("mode") == "custom" and saved["paths"]
@@ -246,6 +251,8 @@ class Backend(QObject):
                 self.records.append(old)
             hits = []
             for row in self.records:
+                if row.get("mode") == "vault":
+                    continue
                 for hit in row["hits"]:
                     if hit not in hits and Path(hit["path"]).is_file():
                         hits.append(hit)
@@ -321,6 +328,41 @@ class Backend(QObject):
                 power.game(arg == "on")
             elif op == "profile":
                 power.profile(int(arg))
+            elif op in ("folder_add", "folder_remove"):
+                guard.change_folder(
+                    QUrl(arg).toLocalFile() if op == "folder_add" else arg,
+                    op == "folder_add",
+                )
+            elif op == "recursive":
+                pref.put("recursive", arg == "on")
+            elif op == "access":
+                command = (
+                    access.STOP
+                    if arg == "off"
+                    else access.commands(pref.get("folders"))
+                )
+                QGuiApplication.clipboard().setText(command)
+                self.message.emit(
+                    "Команда скопирована. Проверьте её перед запуском в терминале."
+                )
+                return
+            elif op == "launch":
+                if self.data.get("busy") or power.paused():
+                    raise ValueError(
+                        "Дождитесь окончания проверки и отключите игровой режим"
+                    )
+                if not any(
+                    r.get("key") == arg and r.get("appimage") for r in self.records
+                ):
+                    raise ValueError("Сначала проверьте AppImage")
+                sp.Popen(
+                    ["/usr/bin/python3", str(BASE / "appimage.py"), arg],
+                    start_new_session=True,
+                )
+            elif op == "purge":
+                if self.data.get("busy"):
+                    raise ValueError("Дождитесь завершения проверки")
+                e.purge(arg)
             elif op == "guard":
                 guard.configure(arg == "on")
             elif op == "discard":
@@ -330,14 +372,24 @@ class Backend(QObject):
                     e.run("discard", [])
                 except SystemExit:
                     raise ValueError("Уже идёт проверка")
-            elif op in ("quick", "custom", "full", "retry", "resume"):
+            elif op in (
+                "quick",
+                "custom",
+                "full",
+                "retry",
+                "resume",
+                "vault",
+                "appimage",
+            ):
                 if power.paused():
                     raise ValueError("Отключите игровой режим для запуска проверки")
                 if not Path("/usr/bin/clamscan").exists():
                     raise ValueError("Установите ClamAV")
                 if self.data.get("busy"):
                     raise ValueError("Уже идёт проверка")
-                if op == "retry":
+                if op == "vault":
+                    paths = [arg]
+                elif op == "retry":
                     report = next((r for r in self.records if r.get("key") == arg), {})
                     paths = [
                         p
@@ -399,6 +451,8 @@ class Backend(QObject):
                     raise ValueError("Проверьте файл заново")
                 e.isolate(hit)
             elif op == "restore":
+                if self.data.get("busy"):
+                    raise ValueError("Дождитесь завершения проверки")
                 e.restore(arg)
             elif op == "report":
                 QDesktopServices.openUrl(

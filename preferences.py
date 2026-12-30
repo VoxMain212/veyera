@@ -6,7 +6,15 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path.home() / ".local/state/veyra"
-DEFAULTS = {"smart": True, "exclude": [], "usb": "ask", "game_auto": True, "tray": True}
+DEFAULTS = {
+    "folders": [str(Path.home() / "Downloads")],
+    "recursive": False,
+    "smart": True,
+    "exclude": [],
+    "usb": "ask",
+    "game_auto": True,
+    "tray": True,
+}
 
 
 def get(key):

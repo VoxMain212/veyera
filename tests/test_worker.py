@@ -161,3 +161,66 @@ class TestWorker(unittest.TestCase):
             self.assertGreaterEqual(row["resumed"], 1)
             self.assertEqual(row["resumed"] + row["done"], 2)
             self.assertFalse(engine.pending())
+
+    def test_vault_recheck_and_purge(self):
+        hit = dict(
+            path=str(self.sample),
+            signature="Fixture",
+            identity=engine.identity(self.sample),
+        )
+        engine.setup()
+        engine.isolate(hit)
+        meta = next(engine.VAULT.glob("*.json"))
+        engine.run("vault", [meta.stem])
+        row = engine.read(next(self.reports.glob("*.json")))
+        self.assertEqual(row["done"], 1, row)
+        self.assertEqual(engine.read(meta)["result"], "Угроз не найдено")
+        self.assertFalse(self.sample.exists())
+        self.assertTrue(meta.with_suffix("").is_file())
+        engine.purge(meta.stem)
+        self.assertFalse(meta.exists())
+        self.assertFalse(meta.with_suffix("").exists())
+
+    def test_appimage_gate(self):
+        import appimage
+
+        image = self.drive / "sample.AppImage"
+        image.write_bytes(
+            b"\x7fELF" + bytes(4) + b"AI\x02" + b"Example safe fixture " * 10
+        )
+        image.chmod(0o700)
+        with (
+            patch("planner.generation", return_value="fixture") as gen,
+            patch("os.execve") as execute,
+        ):
+            engine.run("appimage", [str(image)])
+            row = engine.read(next(self.reports.glob("*.json")))
+            self.assertIn("appimage", row, row)
+            appimage.launch(row["key"])
+            self.assertEqual(execute.call_count, 1)
+            gen.return_value = "different"
+            with self.assertRaises(ValueError):
+                appimage.launch(row["key"])
+            gen.return_value = "fixture"
+            with patch("appimage.time.time", return_value=row["verified"] + 601):
+                with self.assertRaises(ValueError):
+                    appimage.launch(row["key"])
+            image.write_bytes(image.read_bytes() + b"changed")
+            with self.assertRaises(ValueError):
+                appimage.launch(row["key"])
+            self.assertEqual(execute.call_count, 1)
+
+    def test_appimage_hit(self):
+        image = self.drive / "sample.AppImage"
+        image.write_bytes(
+            b"\x7fELF"
+            + bytes(4)
+            + b"AI\x02"
+            + b"Veyera benign diagnostic marker"
+            + b"." * 70
+        )
+        with patch("planner.generation", return_value="fixture"):
+            engine.run("appimage", [str(image)])
+        row = engine.read(next(self.reports.glob("*.json")))
+        self.assertTrue(row["hits"], row)
+        self.assertNotIn("appimage", row)

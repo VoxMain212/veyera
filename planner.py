@@ -57,7 +57,7 @@ def paths(roots, mode, row, ignore):
     stack = [iter(roots)]
     usb_dev = os.stat(roots[0]).st_dev if mode == "usb" else None
     protected = [
-        str(pref.ROOT),
+        *([] if mode == "vault" else [str(pref.ROOT)]),
         "/proc",
         "/sys",
         "/dev",
@@ -179,7 +179,7 @@ class Plan:
                 self.db.execute("DELETE FROM version")
                 self.db.execute("INSERT INTO version VALUES(?)", (self.gen,))
                 self.db.commit()
-        ignore = pref.get("exclude")
+        ignore = [] if r["mode"] == "vault" else pref.get("exclude")
         r["exceptions"] = ignore
         with self.list.open("w") as stream:
             for path, size in paths(r["paths"], r["mode"], r, ignore):

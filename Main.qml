@@ -40,12 +40,17 @@ ApplicationWindow {
     FileDialog {
         id: excludeFile
         title: "Исключить файл"
-        onAccepted: confirm("add", selectedFile.toString(), "Отключить проверку этого файла во всех режимах?")
+        onAccepted: confirm("add", selectedFile.toString(), "Исключить файл из проверок Veyera? Системная защита останется без изменений.")
     }
     FolderDialog {
         id: excludeFolder
         title: "Исключить папку"
-        onAccepted: confirm("add", selectedFolder.toString(), "Отключить проверку этой папки и её содержимого во всех режимах?")
+        onAccepted: confirm("add", selectedFolder.toString(), "Исключить папку из проверок Veyera? Системная защита останется без изменений.")
+    }
+    FolderDialog {
+        id: watchFolder
+        title: "Добавить папку в мониторинг"
+        onAccepted: run("folder_add", selectedFolder.toString())
     }
     function selectPath(url) {
         targetPath = url.toString();
@@ -120,11 +125,21 @@ ApplicationWindow {
                         color: "#131317"
                     }
                     padding: 14
-                    text: "Проверено ранее: " + (summary.entry.resumed || 0) + "   ·   Из кэша: " + (summary.entry.cached || 0) + "   ·   Исключено: " + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + "\n\nОбласть проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
+                    text: (summary.entry.original ? "Исходный путь: " + summary.entry.original + "\n" : "") + "Проверено ранее: " + (summary.entry.resumed || 0) + "   ·   Из кэша: " + (summary.entry.cached || 0) + "   ·   Исключено: " + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + "\n\nОбласть проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
                 }
             }
             Btn {
-                visible: (summary.entry.retry || []).length > 0
+                visible: !!summary.entry.appimage
+                enabled: !s.busy && !s.game
+                label: "Запустить AppImage"
+                primary: true
+                onTapped: {
+                    summary.close();
+                    confirm("launch",summary.entry.key,"Запустить программу с правами вашего пользователя? Проверка не гарантирует безопасность. Продолжайте только для доверенного источника.\n"+summary.entry.paths[0]);
+                }
+            }
+            Btn {
+                visible: summary.entry.mode !== "vault" && (summary.entry.retry || []).length > 0
                 enabled: !s.busy && !s.game
                 label: "Повторить с повышенными лимитами"
                 onTapped: {
@@ -134,7 +149,7 @@ ApplicationWindow {
                 }
             }
             Btn {
-                visible: (summary.entry.hits || []).length > 0
+                visible: summary.entry.mode !== "vault" && (summary.entry.hits || []).length > 0
                 label: "Перейти к находкам"
                 primary: true
                 onTapped: {
@@ -336,7 +351,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyera  0.4.1   /   Linux"
+                text: "Veyera  0.5.0   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -444,7 +459,7 @@ ApplicationWindow {
                 }
                 Txt {
                     width: parent.width
-                    text: s.game ? "Проверки на паузе" : s.busy ? (s.current.title || "Идёт проверка") : s.hits.length ? "Находок: " + s.hits.length : !s.valid ? "Проверьте базы" : s.monitor ? "Загрузки под контролем" : "Проверка по запросу"
+                    text: s.game ? "Проверки на паузе" : s.busy ? (s.current.title || "Идёт проверка") : s.hits.length ? "Находок: " + s.hits.length : !s.valid ? "Проверьте базы" : s.monitor ? "Мониторинг папок" : "Проверка по запросу"
                     font.pixelSize: Math.min(29, win.width * .026)
                     font.weight: 650
                     font.letterSpacing: -.8
@@ -452,7 +467,7 @@ ApplicationWindow {
                 Txt {
                     width: parent.width
                     color: "#cfbfc4"
-                    text: s.game ? "В очереди: " + s.waiting : s.busy ? progressText() : s.hits.length ? "Изучите отчёт перед изоляцией файлов." : s.monitor ? "Новые файлы проверяются после сохранения." : "Фоновая проверка Downloads выключена."
+                    text: s.game ? "В очереди: " + s.waiting : s.busy ? progressText() : s.hits.length ? "Изучите отчёт перед изоляцией файлов." : s.monitor ? "Новые файлы проверяются после сохранения." : "Мониторинг папок выключен."
                 }
                 Item {
                     width: 1
@@ -526,7 +541,7 @@ ApplicationWindow {
                         y: 86
                         font.pixelSize: 12
                         color: muted
-                        text: [s.db, s.monitor ? "~/Downloads" : "Открыть настройки", "Находок: " + s.hits.length][index]
+                        text: [s.db, s.monitor ? "Папок: " + (s.folders || []).length : "Открыть настройки", "Находок: " + s.hits.length][index]
                     }
                     HoverHandler {
                         id: h
@@ -611,7 +626,7 @@ ApplicationWindow {
                         color: "#ffc5c9"
                         font.pixelSize: 12
                         elide: Text.ElideMiddle
-                        text: s.current.file || (s.current.count ? "Обработка файлов…" : "Загрузка баз и подготовка…")
+                        text: s.current.original || s.current.file || (s.current.count ? "Обработка файлов…" : "Загрузка баз и подготовка…")
                     }
                 }
                 Btn {
@@ -796,7 +811,7 @@ ApplicationWindow {
                         font.weight: 550
                     }
                     Txt {
-                        text: "Файлы не удаляются автоматически"
+                        text: choice === 2 && targetPath.toLowerCase().endsWith(".appimage") ? "Запуск из отчёта после проверки · 10 минут" : "Файлы не удаляются автоматически"
                         font.pixelSize: 12
                         color: muted
                     }
@@ -806,14 +821,15 @@ ApplicationWindow {
                 }
                 Btn {
                     primary: true
-                    label: s.busy ? "Проверка идёт" : s.game ? "На паузе" : choice === 2 && !targetPath ? "Выбрать файл" : "Запустить проверку"
+                    property bool imageSelected: choice === 2 && targetPath.toLowerCase().endsWith(".appimage")
+                    label: imageSelected && !s.busy && !s.game ? "Проверить AppImage" : s.busy ? "Проверка идёт" : s.game ? "На паузе" : choice === 2 && !targetPath ? "Выбрать файл" : "Запустить проверку"
                     visible: !s.resume || s.busy || s.game
                     enabled: !s.busy && !s.game
                     onTapped: {
                         if (choice === 2 && !targetPath)
                             file.open();
                         else
-                            run(["quick", "full", "custom"][choice], choice === 2 ? targetPath : "");
+                            run(imageSelected ? "appimage" : ["quick", "full", "custom"][choice], choice === 2 ? targetPath : "");
                     }
                 }
             }
@@ -870,12 +886,48 @@ ApplicationWindow {
                 }
                 Repeater {
                     model: page === 3 ? s.vault : []
-                    delegate: Line {
+                    delegate: Panel {
                         required property var modelData
-                        heading: modelData.signature
-                        detail: modelData.path
-                        button: "Восстановить"
-                        onTapped: confirm("restore", modelData.key, "Возможна угроза. Вернуть файл?\n" + modelData.path)
+                        implicitHeight: 160
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 16
+                            spacing: 5
+                            Txt {
+                                Layout.fillWidth: true
+                                font.weight: 600
+                                text: modelData.signature + "   ·   " + ((modelData.identity || [])[2] || 0).toLocaleString(Qt.locale("ru_RU"), "f", 0) + " Б   ·   " + (modelData.isolated || "")
+                            }
+                            Txt {
+                                Layout.fillWidth: true
+                                elide: Text.ElideMiddle
+                                text: modelData.path
+                                color: muted
+                            }
+                            Txt {
+                                Layout.fillWidth: true
+                                text: modelData.result ? modelData.last_check + "   ·   " + modelData.result : "После изоляции не проверялся"
+                                font.pixelSize: 13
+                                color: muted
+                            }
+                            RowLayout {
+                                spacing: 10
+                                enabled: !s.busy
+                                Btn {
+                                    enabled: !s.game
+                                    label: "Перепроверить"
+                                    onTapped: run("vault",modelData.key)
+                                }
+                                Btn {
+                                    label: "Восстановить"
+                                    onTapped: confirm("restore", modelData.key, "Возможна угроза. Вернуть файл?\n" + modelData.path)
+                                }
+                                Btn {
+                                    label: "Удалить навсегда"
+                                    onTapped: confirm("purge",modelData.key,"Безвозвратно удалить файл из карантина?\n"+modelData.path)
+                                }
+                            }
+                        }
                     }
                 }
                 Line {
@@ -932,7 +984,7 @@ ApplicationWindow {
                 Line {
                     visible: page === 4
                     heading: "Умная проверка"
-                    detail: "Пропускать неизменённые файлы в загрузках и быстрой проверке"
+                    detail: "Пропускать неизменённые файлы при фоновой и быстрой проверке"
                     button: s.smart ? "Выключить" : "Включить"
                     onTapped: run("smart", s.smart ? "off" : "on")
                 }
@@ -1000,15 +1052,50 @@ ApplicationWindow {
                 }
                 Line {
                     visible: page === 4
-                    heading: s.monitor ? "Downloads · мониторинг включён" : "Downloads · мониторинг выключен"
-                    detail: "После сохранения, без подпапок и блокировки открытия"
+                    heading: s.monitor ? s.failedFolders ? "Недоступно папок: "+s.failedFolders : "Мониторинг включён" : "Мониторинг выключен"
+                    detail: "После записи или перемещения файла · без блокировки открытия"
                     button: s.monitor ? "Отключить" : "Включить"
                     onTapped: {
                         if (s.monitor)
-                            confirm("guard", "off", "Выключить мониторинг и очистить очередь загрузок? Сами файлы останутся на месте.");
+                            confirm("guard", "off", "Выключить мониторинг и очистить очередь? Сами файлы останутся на месте.");
                         else
                             run("guard", "on");
                     }
+                }
+                Line {
+                    visible: page === 4
+                    heading: "Папки для проверки"
+                    detail: "При добавлении папки уже существующие файлы не проверяются"
+                    button: "Добавить"
+                    onTapped: watchFolder.open()
+                }
+                Repeater {
+                    model: page === 4 ? (s.folders || []) : []
+                    delegate: Line {
+                        required property string modelData
+                        heading: modelData
+                        detail: s.recursive ? "Включая подпапки" : "Только эта папка"
+                        button: (s.folders || []).length > 1 ? "Убрать" : ""
+                        onTapped: run("folder_remove",modelData)
+                    }
+                }
+                Line {
+                    visible: page === 4
+                    heading: "Вложенные папки"
+                    detail: "Для всех папок мониторинга · без перехода по ссылкам"
+                    button: s.recursive ? "Отключить" : "Включить"
+                    onTapped: run("recursive",s.recursive ? "off" : "on")
+                }
+                Title {
+                    visible: page === 4
+                    text: "Системная защита при открытии"
+                }
+                Line {
+                    visible: page === 4
+                    heading: s.onAccess ? "Службы ClamAV запущены" : "Системная защита не активна"
+                    detail: "Отдельные службы · постоянно в памяти · без игровой паузы"
+                    button: s.onAccess ? "Как отключить" : "Как включить"
+                    onTapped: confirm("access",s.onAccess ? "off" : "on",s.onAccess ? "Скопировать команду остановки системной защиты Veyera?" : "Скопировать команду для терминала? Нужны права администратора. ClamAV будет блокировать обнаруженные угрозы при открытии файлов до 512 МиБ. Список папок фиксируется при настройке и включает подпапки.\n"+(s.folders || []).join("\n"))
                 }
                 Title {
                     visible: page === 4

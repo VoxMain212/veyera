@@ -15,6 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
+import appimage
 import planner
 import power
 
@@ -27,7 +28,9 @@ LEGACY = HOME / ".local/state/clamview"
 TITLES = {
     "usb": "Проверка USB",
     "retry": "Повторная проверка",
-    "downloads": "Проверка загрузок",
+    "downloads": "Фоновая проверка",
+    "appimage": "Проверка AppImage",
+    "vault": "Перепроверка карантина",
     "quick": "Быстрая проверка",
     "full": "Полная проверка",
     "custom": "Выборочная проверка",
@@ -84,7 +87,15 @@ def targets(mode, paths):
             ".local/share/applications",
         ]
         return [str(HOME / p) for p in folders if (HOME / p).is_dir()] + ["/tmp"]
-    if mode in ("custom", "retry"):
+    if mode == "vault":
+        if len(paths) != 1:
+            raise ValueError("Выберите запись карантина")
+        return [str(vault_item(paths[0])[0])]
+    if mode == "appimage":
+        if len(paths) != 1:
+            raise ValueError("Выберите один AppImage")
+        appimage.check(Path(paths[0]))
+    if mode in ("custom", "retry", "appimage"):
         for path in paths:
             p = Path(path)
             if p.is_symlink():
@@ -156,7 +167,12 @@ def isolate(hit):
     key = uuid.uuid4().hex
     dest = VAULT / key
     meta = dest.with_suffix(".json")
-    info = dict(hit, mode=stat.S_IMODE(p.stat().st_mode) & 0o777, key=key)
+    info = dict(
+        hit,
+        isolated=dt.datetime.now().strftime("%d.%m.%Y %H:%M"),
+        mode=stat.S_IMODE(p.stat().st_mode) & 0o777,
+        key=key,
+    )
     write(meta, info)
     try:
         p.rename(dest)
@@ -169,17 +185,28 @@ def isolate(hit):
         os.fchmod(handle.fileno(), 0o600)
 
 
-def restore(key):
+def vault_item(key):
     if not re.fullmatch("[a-f0-9]{32}", key):
         raise ValueError("Неверный идентификатор")
     src = VAULT / key
     meta = src.with_suffix(".json")
     info = read(meta)
+    if not info or info.get("key") != key or identity(src)[:4] != info["identity"][:4]:
+        raise ValueError("Содержимое карантина изменилось")
+    return src, meta, info
+
+
+def purge(key):
+    src, meta, _ = vault_item(key)
+    src.unlink()
+    meta.unlink()
+
+
+def restore(key):
+    src, meta, info = vault_item(key)
     dest = Path(info["path"])
     if dest.resolve() != dest:
         raise ValueError("Путь изменён")
-    if identity(src)[:4] != info["identity"][:4]:
-        raise ValueError("Содержимое карантина изменилось")
     with src.open("rb") as handle:
         os.link(src, dest, follow_symlinks=False)
         os.fchmod(handle.fileno(), info["mode"])
@@ -366,6 +393,7 @@ def scan_locked(mode, paths, manual=False):
         if len(paths) != 2 or events.mounted().get(paths[1]) != paths[0]:
             raise ValueError("USB-накопитель отключён или заменён")
         paths = paths[:1]
+    vault_key = paths[0] if mode == "vault" and paths else None
     paths = targets(mode, paths)
     os.nice(12)
     start = time.monotonic()
@@ -403,6 +431,8 @@ def scan_locked(mode, paths, manual=False):
     publish()
     rc = 0
     try:
+        if mode == "appimage":
+            stamp = appimage.snapshot(Path(paths[0]))
         if checkpoint:
             if not continuing:
                 saved = dict(mode=mode, paths=paths, key=key)
@@ -412,7 +442,7 @@ def scan_locked(mode, paths, manual=False):
         if row["total"] and not done.is_set():
             cmd = arguments([], mode)[:-1]
             cmd.remove("--recursive")
-            if mode == "usb":
+            if mode in ("usb", "vault"):
                 cmd = [arg for arg in cmd if not arg.startswith("--exclude-dir=")]
             cmd.append("--file-list=" + str(plan.list))
             if Path("/usr/bin/stdbuf").is_file():
@@ -430,17 +460,40 @@ def scan_locked(mode, paths, manual=False):
             threading.Thread(
                 target=power.supervise, args=(proc, done, plan.pause), daemon=True
             ).start()
-            last = start - 2
-            with proc:
-                for line in proc.stdout:
-                    line = line.rstrip("\r\n")
-                    plan.observe(line)
-                    update(row, line)
-                    now = time.monotonic()
-                    if now - last >= 1:
-                        last = now
-                        publish()
-                rc = proc.wait()
+            # Publish the newest filename even when clamscan becomes silent
+            # halfway through a burst of progress lines (large installers).
+            dirty = threading.Event()
+            finished = threading.Event()
+            lock = threading.Lock()
+            failures = []
+
+            def refresh_progress():
+                while not finished.wait(1):
+                    if dirty.is_set():
+                        with lock:
+                            try:
+                                publish()
+                            except OSError as exc:
+                                failures.append(exc)
+                                return
+                            dirty.clear()
+
+            reporter = threading.Thread(target=refresh_progress, daemon=True)
+            reporter.start()
+            try:
+                with proc:
+                    for line in proc.stdout:
+                        line = line.rstrip("\r\n")
+                        with lock:
+                            plan.observe(line)
+                            update(row, line)
+                            dirty.set()
+                    rc = proc.wait()
+            finally:
+                finished.set()
+                reporter.join()
+            if failures:
+                raise failures[0]
         row.pop("last_limit", None)
         row["exit_code"] = rc
         row["status"] = verdict(row, rc, done.is_set())
@@ -466,6 +519,26 @@ def scan_locked(mode, paths, manual=False):
             row["warnings"].append(f"Ошибка записи кэша: {exc}")
             row["errors"] += 1
     row["seconds"] = int(time.monotonic() - start)
+    if mode == "appimage" and appimage.approved(row):
+        try:
+            if appimage.snapshot(Path(paths[0])) != stamp:
+                raise ValueError("Файл или базы изменились во время проверки")
+            row.update(appimage=stamp, verified=time.time())
+        except (ValueError, OSError) as exc:
+            row["warnings"].append(str(exc))
+            row["errors"] += 1
+            row["status"] = "Проверено частично"
+    if mode == "vault":
+        row["vault_key"] = vault_key
+        try:
+            src, meta, info = vault_item(vault_key)
+            info.update(last_check=row["date"], result=row["status"])
+            write(meta, info)
+            row["original"] = info["path"]
+        except (ValueError, OSError) as exc:
+            row["errors"] += 1
+            row["warnings"].append(str(exc))
+            row["status"] = "Проверено частично"
     row.pop("file", None)
     write(REPORTS / (key + ".json"), row)
     if (

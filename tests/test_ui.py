@@ -119,3 +119,26 @@ class Interface(unittest.TestCase):
         QTest.qWait(70)
         self.click(955, 130)
         self.assertEqual(self.api.calls, [("resume", "")])
+
+    def test_select_appimage(self):
+        self.window.selectPath("file:///tmp/test.AppImage")
+        QTest.qWait(70)
+        self.click(945, 665)
+        self.assertEqual(self.api.calls, [("appimage", "file:///tmp/test.AppImage")])
+
+    def test_vault_recheck(self):
+        self.api.data.update(
+            vault=[
+                dict(
+                    signature="Veyera.Demo",
+                    key="fixture",
+                    path="/tmp/file",
+                    identity=[1, 2, 123],
+                )
+            ]
+        )
+        self.api.changed.emit()
+        self.window.setProperty("page", 3)
+        QTest.qWait(70)
+        self.click(310, 387)
+        self.assertEqual(self.api.calls, [("vault", "fixture")])

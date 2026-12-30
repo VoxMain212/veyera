@@ -4,8 +4,8 @@ import os
 import unittest
 from pathlib import Path
 
-os.environ["QT_QPA_PLATFORMTHEME"]="basic"
-os.environ["QT_QPA_PLATFORM"]="offscreen"
+os.environ["QT_QPA_PLATFORMTHEME"] = "basic"
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 from PySide6.QtCore import Property, QObject, QPoint, Qt, Signal, Slot
 from PySide6.QtGui import QGuiApplication
@@ -89,3 +89,25 @@ class Interface(unittest.TestCase):
         self.assertEqual(self.api.calls, [("custom", "file:///tmp/test%20file")])
         self.click(941, 54)
         self.assertEqual(self.api.calls[-1], ("game", "on"))
+
+    def test_usb_setting_and_confirmation(self):
+        self.api.data.update(usb="ask", pending=[{"id": "123", "path": "/media/USB"}])
+        self.api.changed.emit()
+        QTest.qWait(170)
+        self.assertEqual(self.api.calls, [])
+        self.click(959, 131)
+        self.assertEqual(self.api.calls, [("usb_start", "123")])
+        self.click(825, 131)
+        self.assertEqual(self.api.calls[-1], ("usb_ignore", "123"))
+        self.click(80, 344)
+        self.assertEqual(self.window.property("page"), 4)
+        for x, mode in [(340, "ask"), (535, "auto"), (650, "off")]:
+            self.click(x, 165)
+            self.assertEqual(self.api.calls[-1], ("usb", mode))
+
+    def test_tray_close(self):
+        self.window.setProperty("trayActive", True)
+        self.window.close()
+        QTest.qWait(60)
+        self.assertFalse(self.window.isVisible())
+        self.window.setProperty("trayActive", False)

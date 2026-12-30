@@ -142,3 +142,9 @@ class Interface(unittest.TestCase):
         QTest.qWait(70)
         self.click(310, 387)
         self.assertEqual(self.api.calls, [("vault", "fixture")])
+
+    def test_scan_only_appimage(self):
+        self.window.selectPath("file:///tmp/test.AppImage")
+        QTest.qWait(70)
+        self.click(754, 665)
+        self.assertEqual(self.api.calls, [("custom", "file:///tmp/test.AppImage")])

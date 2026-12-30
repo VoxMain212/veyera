@@ -811,7 +811,7 @@ ApplicationWindow {
                         font.weight: 550
                     }
                     Txt {
-                        text: choice === 2 && targetPath.toLowerCase().endsWith(".appimage") ? "Запуск из отчёта после проверки · 10 минут" : "Файлы не удаляются автоматически"
+                        text: choice === 2 && targetPath.toLowerCase().endsWith(".appimage") ? "Запуск из отчёта · 10 минут" : "Файлы не удаляются автоматически"
                         font.pixelSize: 12
                         color: muted
                     }
@@ -820,9 +820,15 @@ ApplicationWindow {
                     Layout.fillWidth: true
                 }
                 Btn {
+                    visible: imageAction.imageSelected && !s.busy && !s.game && !s.resume
+                    label: "Только сканировать"
+                    onTapped: run("custom", targetPath)
+                }
+                Btn {
+                    id: imageAction
                     primary: true
                     property bool imageSelected: choice === 2 && targetPath.toLowerCase().endsWith(".appimage")
-                    label: imageSelected && !s.busy && !s.game ? "Проверить AppImage" : s.busy ? "Проверка идёт" : s.game ? "На паузе" : choice === 2 && !targetPath ? "Выбрать файл" : "Запустить проверку"
+                    label: imageSelected && !s.busy && !s.game ? "Проверить для запуска" : s.busy ? "Проверка идёт" : s.game ? "На паузе" : choice === 2 && !targetPath ? "Выбрать файл" : "Запустить проверку"
                     visible: !s.resume || s.busy || s.game
                     enabled: !s.busy && !s.game
                     onTapped: {
@@ -1003,7 +1009,7 @@ ApplicationWindow {
                                 font.weight: 600
                             }
                             Txt {
-                                text: "Не проверять выбранные пути во всех режимах"
+                                text: "Не влияет на системную защиту и перепроверку карантина"
                                 color: muted
                                 font.pixelSize: 12
                             }

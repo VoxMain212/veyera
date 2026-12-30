@@ -17,9 +17,35 @@ ApplicationWindow {
     property int page: 0
     property int choice: 0
     property string targetPath: ""
+    property bool trayActive: false
+    onClosing: close => {
+        if (trayActive) {
+            close.accepted = false;
+            Qt.callLater(() => win.hide());
+        }
+    }
+    property var usbFirst: (s.pending || [])[0]
+    function duration(t) {
+        return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+    }
     function progressText() {
-        const t = s.current.elapsed || s.current.seconds || 0;
-        return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0") + "    ·    Файлов: " + (s.current.count || 0) + "    ·    Находок: " + (s.current.hits || []).length;
+        let c = s.current;
+        let now = duration(c.elapsed || c.seconds || 0);
+        if (c.phase === "Подготовка")
+            return "Подготовка  ·  Найдено: " + (c.total + c.cached) + "  ·  " + now;
+        if (!c.total)
+            return now + "  ·  Файлов: " + (c.count || 0) + "  ·  Находок: " + (c.hits || []).length;
+        return c.percent + "%   ·   " + c.done + " / " + c.total + "   ·   " + now + (c.eta >= 0 ? "   ·   Осталось ≈ " + duration(c.eta) : "");
+    }
+    FileDialog {
+        id: excludeFile
+        title: "Исключить файл"
+        onAccepted: confirm("add", selectedFile.toString(), "Отключить проверку этого файла во всех режимах?")
+    }
+    FolderDialog {
+        id: excludeFolder
+        title: "Исключить папку"
+        onAccepted: confirm("add", selectedFolder.toString(), "Отключить проверку этой папки и её содержимого во всех режимах?")
     }
     function selectPath(url) {
         targetPath = url.toString();
@@ -94,7 +120,7 @@ ApplicationWindow {
                         color: "#131317"
                     }
                     padding: 14
-                    text: "Область проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
+                    text: "Из кэша: " + (summary.entry.cached || 0) + "   ·   Исключено: " + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + "\n\nОбласть проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
                 }
             }
             Btn {
@@ -310,7 +336,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyera  0.3.0   /   Linux"
+                text: "Veyera  0.4.0   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -333,9 +359,41 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
             Btn {
-                label: s.game ? "Игровой режим   •   Вкл" : "Игровой режим"
+                label: s.detected ? "Игра  ·  Пауза" : s.game ? "Игровой режим   •   Вкл" : "Игровой режим"
                 primary: s.game
                 onTapped: run("game", s.game ? "off" : "on")
+            }
+        }
+        Panel {
+            visible: page === 0 && !!usbFirst
+            implicitHeight: 76
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 16
+                spacing: 9
+                Column {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Title {
+                        text: "Проверить USB-накопитель?"
+                    }
+                    Txt {
+                        text: usbFirst?.path || ""
+                        width: parent.width
+                        color: muted
+                        elide: Text.ElideMiddle
+                    }
+                }
+                Btn {
+                    label: "Пропустить"
+                    onTapped: run("usb_ignore", usbFirst.id)
+                }
+                Btn {
+                    label: "Проверить"
+                    primary: true
+                    enabled: !s.busy && !s.game
+                    onTapped: run("usb_start", usbFirst.id)
+                }
             }
         }
         Panel {
@@ -483,7 +541,7 @@ ApplicationWindow {
             }
         }
         RowLayout {
-            visible: page === 0 || page === 2
+            visible: (page === 0 && !usbFirst) || page === 2
             Layout.fillWidth: true
             Title {
                 text: page === 0 ? "Последняя проверка" : "Отчёты"
@@ -514,6 +572,27 @@ ApplicationWindow {
             Panel {
                 visible: s.busy || s.game
                 implicitHeight: 108
+                Rectangle {
+                    visible: s.busy && !!s.current.total
+                    height: 4
+                    radius: 2
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 9
+                    color: "#3a343d"
+                    Rectangle {
+                        height: 4
+                        radius: 2
+                        color: accent
+                        width: parent.width * (s.current.percent || 0) / 100
+                        Behavior on width {
+                            NumberAnimation {
+                                duration: 280
+                            }
+                        }
+                    }
+                }
                 Column {
                     x: 20
                     anchors.verticalCenter: parent.verticalCenter
@@ -767,6 +846,117 @@ ApplicationWindow {
                 }
                 Title {
                     visible: page === 4
+                    text: "USB-накопители"
+                }
+                Panel {
+                    visible: page === 4
+                    implicitHeight: 108
+                    Column {
+                        x: 18
+                        y: 15
+                        spacing: 12
+                        Row {
+                            spacing: 8
+                            Repeater {
+                                model: ["Предлагать проверку", "Проверять сразу", "Не предлагать"]
+                                delegate: Btn {
+                                    required property int index
+                                    required property string modelData
+                                    property string option: ["ask", "auto", "off"][index]
+                                    label: modelData
+                                    primary: (s.usb || "ask") === option
+                                    onTapped: run("usb", option)
+                                }
+                            }
+                        }
+                        Txt {
+                            color: muted
+                            font.pixelSize: 12
+                            text: s.usb === "off" ? "Автопроверка и предложения отключены." : s.usb === "auto" ? "После монтирования новые устройства будут проверены по очереди." : "Проверка начнётся только после вашего подтверждения."
+                        }
+                    }
+                }
+                Repeater {
+                    model: page === 4 ? (s.devices || []) : []
+                    delegate: Line {
+                        required property var modelData
+                        heading: "Подключён USB-накопитель"
+                        detail: modelData.path
+                        button: "Проверить"
+                        onTapped: run("usb_start", modelData.id)
+                    }
+                }
+                Title {
+                    visible: page === 4
+                    text: "Проверки и исключения"
+                }
+                Line {
+                    visible: page === 4
+                    heading: "Умная проверка"
+                    detail: "Пропускать неизменённые файлы в загрузках и быстрой проверке"
+                    button: s.smart ? "Выключить" : "Включить"
+                    onTapped: run("smart", s.smart ? "off" : "on")
+                }
+                Panel {
+                    visible: page === 4
+                    implicitHeight: 76
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 17
+                        spacing: 10
+                        Column {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Txt {
+                                text: "Исключения"
+                                font.weight: 600
+                            }
+                            Txt {
+                                text: "Не проверять выбранные пути во всех режимах"
+                                color: muted
+                                font.pixelSize: 12
+                            }
+                        }
+                        Btn {
+                            label: "+ Файл"
+                            onTapped: excludeFile.open()
+                        }
+                        Btn {
+                            label: "+ Папка"
+                            onTapped: excludeFolder.open()
+                        }
+                    }
+                }
+                Repeater {
+                    model: page === 4 ? (s.exclude || []) : []
+                    delegate: Line {
+                        required property string modelData
+                        heading: "Исключено из проверки"
+                        detail: modelData
+                        button: "Убрать"
+                        onTapped: run("remove", modelData)
+                    }
+                }
+                Title {
+                    visible: page === 4
+                    text: "Фоновая работа"
+                }
+                Line {
+                    visible: page === 4
+                    heading: "Автоматическая пауза в играх"
+                    detail: s.detected ? "Игра обнаружена. Проверки приостановлены." : s.gameInstalled ? "Распознавать игры Steam и GameMode" : "Распознавать запуски Steam. Дополнительно поддерживается GameMode."
+                    button: s.game_auto ? "Выключить" : "Включить"
+                    onTapped: run("game_auto", s.game_auto ? "off" : "on")
+                }
+                Line {
+                    visible: page === 4
+                    heading: "Сворачивать в системный трей"
+                    detail: s.trayAvailable ? "Закрытие окна оставит значок в трее" : "Трей недоступен. Закрытие окна завершит интерфейс."
+                    button: s.tray ? "Выключить" : "Включить"
+                    onTapped: run("tray", s.tray ? "off" : "on")
+                }
+                Title {
+                    visible: page === 4
                     text: "Фоновая проверка"
                 }
                 Line {
@@ -809,6 +999,33 @@ ApplicationWindow {
                             text: "Лимит одного ядра CPU. В игровом режиме сканирование приостанавливается."
                             color: muted
                             font.pixelSize: 12
+                        }
+                    }
+                }
+                Panel {
+                    visible: page === 4
+                    implicitHeight: 108
+                    Column {
+                        x: 18
+                        y: 15
+                        spacing: 12
+                        Row {
+                            spacing: 8
+                            Repeater {
+                                model: [0, 3, 4, 6]
+                                delegate: Btn {
+                                    required property int modelData
+                                    label: modelData ? modelData + " ГиБ" : "Без лимита"
+                                    primary: s.ram === modelData
+                                    enabled: !s.busy
+                                    onTapped: run("ram", String(modelData))
+                                }
+                            }
+                        }
+                        Txt {
+                            font.pixelSize: 12
+                            color: muted
+                            text: s.busy ? "Лимит памяти можно менять после проверки." : "Лимит памяти сканера. При превышении система может прервать проверку."
                         }
                     }
                 }

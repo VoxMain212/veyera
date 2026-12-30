@@ -108,11 +108,8 @@ class Plan:
         self.db = None
         self.gen = None
         self.current = None
-        self.clean = None
         self.last = 0
         self.start = 0
-        self.paused = 0
-        self.pause_start = None
         row.update(
             phase="Подготовка",
             total=0,
@@ -134,8 +131,6 @@ class Plan:
             self.db.execute(
                 "CREATE TABLE IF NOT EXISTS clean(path TEXT PRIMARY KEY,identity TEXT)"
             )
-            if self.db.execute("PRAGMA user_version").fetchone()[0] != 1:
-                self.db.execute("PRAGMA user_version=1")
             self.db.execute("CREATE TABLE IF NOT EXISTS version(value TEXT)")
             if self.db.execute("SELECT value FROM version").fetchone() != (self.gen,):
                 self.db.execute("DELETE FROM clean")
@@ -212,8 +207,10 @@ class Plan:
     def close(self, success):
         self.list.unlink(missing_ok=True)
         if self.db:
-            if success and self.gen == generation():
-                self.db.commit()
-            else:
-                self.db.rollback()
-            self.db.close()
+            try:
+                if success and self.gen == generation():
+                    self.db.commit()
+                else:
+                    self.db.rollback()
+            finally:
+                self.db.close()

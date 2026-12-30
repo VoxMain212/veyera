@@ -301,11 +301,19 @@ def display_report(data):
 
 def run(mode, paths):
     setup()
-    lock = (ROOT / "lock").open("w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        sys.exit(75)
+    with (ROOT / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(75)
+        previous = signal.getsignal(signal.SIGTERM)
+        try:
+            return scan_locked(mode, paths)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def scan_locked(mode, paths):
     if legacy():
         raise RuntimeError("Идёт другая проверка")
     if mode == "downloads":
@@ -405,8 +413,13 @@ def run(mode, paths):
     finally:
         if proc and proc.poll() is None:
             proc.terminate()
-        plan.close(not done.is_set() and row["status"] == "Угроз не найдено")
+        success = not done.is_set() and row["status"] == "Угроз не найдено"
         done.set()
+        try:
+            plan.close(success)
+        except (sqlite3.Error, OSError) as exc:
+            row["warnings"].append(f"Ошибка записи кэша: {exc}")
+            row["errors"] += 1
     row["seconds"] = int(time.monotonic() - start)
     row.pop("file", None)
     write(REPORTS / (key + ".json"), row)

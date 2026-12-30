@@ -10,10 +10,14 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 import engine as e
+import events
 import guard
 import power
+import preferences as pref
+import tray
 
 BASE = Path(__file__).resolve().parent
 
@@ -92,6 +96,16 @@ class Backend(QObject):
         super().__init__()
         self.data = dict(
             game=False,
+            manual=False,
+            detected=False,
+            smart=True,
+            tray=True,
+            usb="ask",
+            pending=[],
+            devices=[],
+            exclude=[],
+            ram=0,
+            game_auto=True,
             profile=-1,
             monitor=False,
             waiting=0,
@@ -158,7 +172,11 @@ class Backend(QObject):
             legacy = e.legacy()
             service = ""
             if not legacy:
-                for unit in ("veyra-scan.service", "veyra-quick.service"):
+                for unit in (
+                    "veyra-scan.service",
+                    "veyra-quick.service",
+                    "veyra-usb.service",
+                ):
                     if e.ctl("is-active", "--quiet", unit).returncode == 0:
                         service = unit
                         break
@@ -176,11 +194,33 @@ class Backend(QObject):
                     current["elapsed"] = max(0, int(time.time() - started))
                 except OSError:
                     pass
+            options = {key: pref.get(key) for key in pref.DEFAULTS}
+            state = e.read(events.STATE, {})
+            dismissed = e.read(e.ROOT / "dismissed.json", [])
+            options.update(
+                manual=power.GAME.exists(),
+                detected=power.automatic(),
+                ram=power.ram(),
+                gameInstalled=Path("/usr/bin/gamemoded").exists(),
+                trayAvailable=QSystemTrayIcon.isSystemTrayAvailable(),
+                pending=[
+                    {"id": k, "path": p}
+                    for k, p in state.get("pending", {}).items()
+                    if k not in dismissed
+                    and state.get("usb") == options["usb"] == "ask"
+                ],
+                devices=[
+                    {"id": k, "path": p} for k, p in state.get("devices", {}).items()
+                ]
+                if options["usb"] != "off"
+                else [],
+            )
             if (
                 not running
+                and all(self.data.get(k) == v for k, v in options.items())
                 and self.data.get("monitor") == monitor
                 and self.data.get("waiting") == status.get("waiting", 0)
-                and self.data.get("game") == power.GAME.exists()
+                and self.data.get("game") == power.paused()
                 and self.data.get("profile") == power.current()
                 and self.data.get("mtime") == e.REPORTS.stat().st_mtime_ns
                 and self.data.get("busy") is False
@@ -208,7 +248,8 @@ class Backend(QObject):
                 e.read(p) for p in e.VAULT.glob("*.json") if p.with_suffix("").exists()
             ]
             data = dict(
-                game=power.GAME.exists(),
+                **options,
+                game=power.paused(),
                 profile=power.current(),
                 monitor=monitor,
                 waiting=status.get("waiting", 0),
@@ -237,14 +278,48 @@ class Backend(QObject):
     @Slot(str, str)
     def action(self, op, arg):
         try:
-            if op == "game":
+            if op in ("smart", "tray", "game_auto"):
+                pref.put(op, arg == "on")
+                if op == "game_auto" and arg != "on":
+                    power.AUTO.unlink(missing_ok=True)
+            elif op == "usb":
+                pref.put("usb", arg)
+            elif op in ("usb_start", "usb_ignore"):
+                if op == "usb_start":
+                    if self.data["busy"] or power.paused():
+                        raise ValueError(
+                            "Дождитесь окончания проверки или снимите паузу"
+                        )
+                    device = next(
+                        (d for d in self.data["devices"] if d["id"] == arg), None
+                    )
+                    if not device:
+                        raise ValueError("Накопитель недоступен")
+                    events.launch(arg, device["path"])
+                old = e.read(e.ROOT / "dismissed.json", [])
+                e.write(
+                    e.ROOT / "dismissed.json", list(dict.fromkeys(old + [arg]))[-128:]
+                )
+            elif op == "ram":
+                if self.data["busy"]:
+                    raise ValueError("Меняйте лимит памяти после завершения проверки")
+                power.memory(int(arg))
+            elif op in ("add", "remove"):
+                pref.exception(
+                    QUrl(arg).toLocalFile() if op == "add" else arg, op == "add"
+                )
+            elif op == "game":
+                if power.automatic() and not power.GAME.exists() and arg == "off":
+                    raise ValueError(
+                        "Обнаружена игра. Автоматическую паузу можно отключить в настройках."
+                    )
                 power.game(arg == "on")
             elif op == "profile":
                 power.profile(int(arg))
             elif op == "guard":
                 guard.configure(arg == "on")
             elif op in ("quick", "custom", "full", "retry"):
-                if power.GAME.exists():
+                if power.paused():
                     raise ValueError("Отключите игровой режим для запуска проверки")
                 if not Path("/usr/bin/clamscan").exists():
                     raise ValueError("Установите ClamAV")
@@ -328,7 +403,11 @@ if __name__ == "__main__":
 
     locale.setlocale(locale.LC_TIME, "C")
     e.setup()
-    app = QGuiApplication(sys.argv)
+    app = QApplication(sys.argv)
+    app.setApplicationName("Veyera")
+    instance = tray.Instance()
+    if "--preview" not in sys.argv and not instance.first():
+        sys.exit(0)
     app.setDesktopFileName("io.github.VoxMain212.Veyra")
     app.setWindowIcon(QIcon(str(BASE / "icons/logo.svg")))
     ui = QQmlApplicationEngine()
@@ -338,6 +417,8 @@ if __name__ == "__main__":
     ui.load(str(BASE / "Main.qml"))
     if not ui.rootObjects():
         sys.exit(1)
+    if "--preview" not in sys.argv:
+        desktop_tray = tray.Tray(ui.rootObjects()[0], api, instance)
     if "--preview" in sys.argv:
         ui.rootObjects()[0].setProperty("page", int(os.environ.get("VEYRA_PAGE", "0")))
 

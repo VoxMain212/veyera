@@ -79,8 +79,44 @@ def game_count():
         return -1
 
 
+def steam_active(proc=Path("/proc"), home=Path.home()):
+    # Inspect only the launch prefix of the current user's Steam reaper.
+    launchers = {
+        str((home / part / "ubuntu12_32/reaper").resolve())
+        for part in (
+            ".local/share/Steam",
+            ".steam/steam",
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+        )
+    }
+    if not any(os.path.exists(p) for p in launchers):
+        return False
+    for pid in proc.iterdir():
+        if not pid.name.isdecimal():
+            continue
+        try:
+            if (
+                os.readlink(pid / "exe") not in launchers
+                or pid.stat().st_uid != os.getuid()
+            ):
+                continue
+            with (pid / "cmdline").open("rb") as f:
+                args = f.read(512).split(b"\0")
+            if (
+                len(args) > 2
+                and args[1] == b"SteamLaunch"
+                and re.fullmatch(rb"AppId=[0-9]+", args[2])
+            ):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def sync_game(enabled):
     active = game_count() if enabled else 0
+    if enabled and active <= 0 and steam_active():
+        active = 1
     if active > 0:
         power.AUTO.touch(mode=0o600)
     elif active == 0:

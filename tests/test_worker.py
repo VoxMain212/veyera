@@ -252,3 +252,12 @@ class TestWorker(unittest.TestCase):
         self.assertTrue(row["analysis"])
         self.assertFalse(row["hits"])
         self.assertTrue(file.exists())
+
+    def test_empty_files_count_toward_progress(self):
+        (self.drive / "empty").touch()
+        engine.run("custom", [str(self.drive)])
+        row = engine.read(next(self.reports.glob("*.json")))
+        self.assertEqual(
+            (row["done"], row["total"], row["count"], row["empty"]), (2, 2, 1, 1)
+        )
+        self.assertEqual(row["errors"], 0)

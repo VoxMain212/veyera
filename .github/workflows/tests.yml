@@ -32,6 +32,7 @@ jobs:
           echo "494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c -
           tar -xf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP" nfpm
           PATH="$RUNNER_TEMP:$PATH" ./packaging/build.sh
+      - run: python tools/soak.py 15
       - uses: actions/upload-artifact@v4
         with:
           name: veyera-linux
@@ -66,3 +67,21 @@ jobs:
             timeout 40 veyera --preview /tmp/preview.png
             test -s /tmp/preview.png
           '
+  attest:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [tests, install, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: veyera-linux
+          path: dist
+      - run: cd dist && sha256sum -c SHA256SUMS
+      - uses: actions/attest@v4
+        with:
+          subject-path: 'dist/*'

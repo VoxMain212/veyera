@@ -8,14 +8,17 @@ from pathlib import Path
 import preferences as pref
 import security
 
-VERSION = Path(__file__).with_name("VERSION").read_text().strip()
+VERSION = Path(__file__).with_name("BUILD_VERSION").read_text().strip()
 URL = "https://raw.githubusercontent.com/VoxMain212/veyera/main/VERSION"
 
 
 def parse(value):
-    if not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", value):
+    m = re.fullmatch(
+        r"([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})(?:-rc\.([1-9][0-9]{0,3}))?", value
+    )
+    if not m:
         raise ValueError("Invalid version")
-    return tuple(map(int, value.split(".")))
+    return (*map(int, m[1].split(".")), m[2] is None, int(m[2] or 0))
 
 
 def check(manual=False):
@@ -30,7 +33,7 @@ def check(manual=False):
         pref.put("latest", version)
         if newer or manual:
             security.record(
-                "Обновление Veyera" if newer else "Установлена актуальная версия",
+                "Обновление Veyera" if newer else "Нет новых стабильных версий",
                 version,
                 "update",
                 newer,

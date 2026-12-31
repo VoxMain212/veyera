@@ -71,3 +71,38 @@ class TestEngine(unittest.TestCase):
             e.targets("custom", [])
         with self.assertRaises(ValueError):
             e.restore("../outside")
+
+    def test_vault_change_with_restored_timestamp(self):
+        import os
+        import time
+
+        e.isolate(self.hit)
+        src = next(self.vault.glob("*.json")).with_suffix("")
+        st = src.stat()
+        time.sleep(0.01)
+        src.write_text("edited")
+        os.utime(src, ns=(st.st_atime_ns, st.st_mtime_ns))
+        for operation in (e.restore, e.purge):
+            with self.assertRaises(ValueError):
+                operation(src.name)
+        self.assertTrue(src.exists())
+
+    def test_unsafe_metadata(self):
+        e.isolate(self.hit)
+        meta = next(self.vault.glob("*.json"))
+        info = e.read(meta)
+        info["mode"] = 0o4755
+        e.write(meta, info)
+        with self.assertRaises(ValueError):
+            e.restore(meta.stem)
+        self.assertFalse(self.file.exists())
+
+    def test_failed_restore_is_retryable(self):
+        e.isolate(self.hit)
+        key = next(self.vault.glob("*.json")).stem
+        with patch("engine.os.fchmod", side_effect=[OSError("test"), None]):
+            with self.assertRaises(OSError):
+                e.restore(key)
+        self.assertFalse(self.file.exists())
+        e.restore(key)
+        self.assertEqual(self.file.read_text(), "sample")

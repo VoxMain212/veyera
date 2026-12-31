@@ -1,4 +1,4 @@
-# Veyera 0.9 user guide
+# Veyera 1.0.0-rc.1 user guide
 
 Veyera is a Linux desktop interface for ClamAV with English and Russian controls. Reports stay on your computer. System services, ClamAV messages and older reports may use their original language.
 

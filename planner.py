@@ -228,6 +228,15 @@ class Plan:
         publish()
 
     def observe(self, line):
+        # ClamAV reports empty files without a preceding Scanning line.
+        if line.startswith("/") and line.endswith(": Empty file"):
+            path = line.removesuffix(": Empty file")
+            try:
+                if os.lstat(path).st_size == 0:
+                    self.current = (path, fingerprint(path), 0)
+                    self.row["empty"] = self.row.get("empty", 0) + 1
+            except OSError:
+                return
         if line.startswith("Scanning /"):
             p = line[9:]
             try:

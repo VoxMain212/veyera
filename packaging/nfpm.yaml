@@ -1,6 +1,7 @@
 name: veyera
 arch: amd64
 platform: linux
+version_schema: "${SCHEMA}"
 version: "${VERSION}"
 release: "1"
 maintainer: VoxMain212 <VoxMain212@users.noreply.github.com>
@@ -14,6 +15,8 @@ contents:
     dst: /usr/lib/veyera/Main.qml
   - src: ./en.json
     dst: /usr/lib/veyera/en.json
+  - src: ./BUILD_VERSION
+    dst: /usr/lib/veyera/BUILD_VERSION
   - src: ./VERSION
     dst: /usr/lib/veyera/VERSION
   - src: ./icons/*.svg

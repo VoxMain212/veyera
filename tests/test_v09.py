@@ -16,7 +16,11 @@ class Updates(unittest.TestCase):
         self.enterContext(patch.object(pref, "ROOT", Path(tmp.name)))
 
     def test_opt_in(self):
-        with patch("urllib.request.urlopen") as web, patch("security.subprocess.run"):
+        with (
+            patch("update.VERSION", "0.9.0"),
+            patch("urllib.request.urlopen") as web,
+            patch("security.subprocess.run"),
+        ):
             update.check()
             web.assert_not_called()
             pref.put("updates", True)

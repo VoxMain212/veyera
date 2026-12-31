@@ -150,7 +150,13 @@ def inspect_file(p):
     flags = []
     elf = head.startswith(b"\x7fELF")
     image = elf and head[8:11] in (b"AI\x01", b"AI\x02")
-    script = head.startswith(b"#!") or suffix in (".sh", ".py", ".bash", ".pl", ".js")
+    script = bool(re.match(rb"^#![ \t]*/", head)) or suffix in (
+        ".sh",
+        ".py",
+        ".bash",
+        ".pl",
+        ".js",
+    )
     docs = {
         ".pdf",
         ".png",
@@ -167,7 +173,9 @@ def inspect_file(p):
         flags.append("Некорректный заголовок AppImage")
     if image and suffix != ".appimage":
         flags.append("AppImage с другим расширением")
-    if (elf or script or head.startswith(b"MZ")) and suffix in docs:
+    if (
+        elf or script or (head.startswith(b"MZ") and b"\0" in head[:64])
+    ) and suffix in docs:
         flags.append("Исполняемый формат под видом документа")
     if Path(p.stem).suffix.lower() in docs and (
         elf or script or suffix in (".exe", ".desktop", ".appimage", ".run")
@@ -176,7 +184,8 @@ def inspect_file(p):
     if elf and st.st_mode & (stat.S_ISUID | stat.S_ISGID):
         flags.append("ELF с особыми правами запуска")
     if script and re.search(
-        rb"\b(curl|wget)\b[^\n]{1,512}\|\s*(?:sudo\s+)?(?:ba)?sh\b", head
+        rb"(?m)^[ \t]*(?:/usr/bin/)?(curl|wget)\b[^\n]{1,512}\|\s*(?:sudo\s+)?(?:ba)?sh\b",
+        head,
     ):
         flags.append("Скрипт передаёт загруженные данные оболочке")
     return flags

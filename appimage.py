@@ -12,7 +12,7 @@ from pathlib import Path
 import planner
 
 
-def check(path):
+def validate(path):
     if (
         path.suffix.lower() != ".appimage"
         or not path.is_absolute()
@@ -26,17 +26,41 @@ def check(path):
         or not 11 <= st.st_size <= 512 * 1024**2
     ):
         raise ValueError("Нужен обычный AppImage до 512 МиБ")
-    with path.open("rb") as f:
-        header = f.read(11)
+    return st
+
+
+def opened(path):
+    st = validate(path)
+    f = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
+    try:
+        if not os.path.samestat(st, os.fstat(f.fileno())):
+            raise ValueError("Файл изменился")
+        check_header(f.read(11))
+        f.seek(0)
+        return f
+    except BaseException:
+        f.close()
+        raise
+
+
+def check(path):
+    with opened(path):
+        pass
+
+
+def check_header(header):
     if header[:4] != b"\x7fELF" or header[8:11] not in (b"AI\x01", b"AI\x02"):
         raise ValueError("Заголовок AppImage не найден")
 
 
 def snapshot(path):
+    with opened(path) as f:
+        return stamp(path, f)
+
+
+def stamp(path, f):
     before = planner.fingerprint(path)
-    check(path)
-    with path.open("rb") as f:
-        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    digest = hashlib.file_digest(f, "sha256").hexdigest()
     gen = planner.generation()
     if not gen or planner.fingerprint(path) != before:
         raise ValueError("Проверьте базы и неизменность файла")
@@ -83,12 +107,12 @@ def launch(key):
         raise ValueError(
             "Нет права на запуск. После изменения прав проверьте файл заново."
         )
-    with path.open("rb") as f:
+    with opened(path) as f:
         st = os.fstat(f.fileno())
         if (
-            snapshot(path) != row.get("appimage")
+            stamp(path, f) != row.get("appimage")
             or not os.path.samestat(st, path.lstat())
-            or not os.path.samestat(st, os.fstat(f.fileno()))
+            or st.st_ctime_ns != os.fstat(f.fileno()).st_ctime_ns
             or planner.fingerprint(path) != row["appimage"]["identity"]
         ):
             raise ValueError("Файл или базы изменились. Повторите проверку.")

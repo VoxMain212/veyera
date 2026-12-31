@@ -338,5 +338,7 @@
   "Дождитесь завершения проверки": "Wait for the scan to finish",
   "Автозагрузка · Добавлено": "Startup · Added",
   "Автозагрузка · Изменено": "Startup · Changed",
-  "Автозагрузка · Удалено": "Startup · Removed"
+  "Автозагрузка · Удалено": "Startup · Removed",
+  "Нет новых стабильных версий": "No newer stable version",
+  "Пустых файлов: ": "Empty files: "
 }

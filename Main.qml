@@ -179,7 +179,7 @@ ApplicationWindow {
                         color: (win.light ? "#f4f5f8" : "#131317")
                     }
                     padding: 14
-                    text: ((summary.entry.analysis||[]).length ? win.trText("Признаки риска · требуют проверки\n")+summary.entry.analysis.join("\n")+"\n\n" : "") + (summary.entry.original ? win.trText("Исходный путь: ") + summary.entry.original + "\n" : "") + win.trText("Проверено ранее: ") + (summary.entry.resumed || 0) + win.trText("   ·   Из кэша: ") + (summary.entry.cached || 0) + win.trText("   ·   Исключено: ") + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + win.trText("\n\nОбласть проверки\n") + (summary.entry.paths || []).join("\n") + win.trText("\n\nОбнаружения\n") + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || win.trText("Нет записей")) + win.trText("\n\nНедоступно при обходе: ") + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + win.trText("\n\nЗакрытые каталоги служб вне области проверки: ") + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + win.trText("\n\nПредупреждения (до 30)\n") + ((summary.entry.warnings || []).join("\n") || win.trText("Нет записей"))
+                    text: ((summary.entry.analysis||[]).length ? win.trText("Признаки риска · требуют проверки\n")+summary.entry.analysis.join("\n")+"\n\n" : "") + (summary.entry.original ? win.trText("Исходный путь: ") + summary.entry.original + "\n" : "") + (summary.entry.empty ? win.trText("Пустых файлов: ")+summary.entry.empty+"\n" : "") + win.trText("Проверено ранее: ") + (summary.entry.resumed || 0) + win.trText("   ·   Из кэша: ") + (summary.entry.cached || 0) + win.trText("   ·   Исключено: ") + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + win.trText("\n\nОбласть проверки\n") + (summary.entry.paths || []).join("\n") + win.trText("\n\nОбнаружения\n") + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || win.trText("Нет записей")) + win.trText("\n\nНедоступно при обходе: ") + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + win.trText("\n\nЗакрытые каталоги служб вне области проверки: ") + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + win.trText("\n\nПредупреждения (до 30)\n") + ((summary.entry.warnings || []).join("\n") || win.trText("Нет записей"))
                 }
             }
             Btn {
@@ -411,7 +411,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyera  0.9.0   /   Linux"
+                text: "Veyera  "+(s.build||"")+"   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -1176,7 +1176,7 @@ ApplicationWindow {
                 }
                 RowLayout {
                     visible:page===4
-                    Txt { Layout.fillWidth:true; text:s.latest ? win.trText("Версия на GitHub · ")+s.latest : "Veyera 0.9.0" }
+                    Txt { Layout.fillWidth:true; text:s.latest ? win.trText("Версия на GitHub · ")+s.latest : "Veyera "+(s.build||"") }
                     Btn { label:win.trText("Проверить сейчас");enabled:!s.work;onTapped:run("check") }
                     Btn { label:"GitHub";onTapped:run("project") }
                 }

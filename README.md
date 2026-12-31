@@ -1,5 +1,7 @@
 # Veyera
 
+**1.0.0-rc.1** · [Изменения и проверка происхождения пакетов](RELEASE.md). Это предварительная сборка для тестирования. Номер сборки задан в `BUILD_VERSION`, канал стабильных обновлений использует `VERSION`.
+
 A lightweight Linux desktop frontend for ClamAV. Built with Qt Quick and Python. [English user guide](GUIDE.md) · Русский и английский интерфейс.
 
 ![Главное окно Veyera](overview.png)

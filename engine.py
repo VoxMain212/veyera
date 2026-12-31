@@ -173,27 +173,43 @@ def identity(path):
 
 def isolate(hit):
     p = Path(hit["path"])
-    if not p.is_absolute() or p.resolve() != p or identity(p) != hit.get("identity"):
+    if (
+        not p.is_absolute()
+        or p.resolve() != p
+        or p.is_relative_to(VAULT)
+        or identity(p) != hit.get("identity")
+    ):
         raise ValueError("Файл изменился или недоступен")
     key = uuid.uuid4().hex
     dest = VAULT / key
     meta = dest.with_suffix(".json")
-    info = dict(
-        hit,
-        isolated=dt.datetime.now().strftime("%d.%m.%Y %H:%M"),
-        mode=stat.S_IMODE(p.stat().st_mode) & 0o777,
-        key=key,
-    )
-    write(meta, info)
-    try:
-        p.rename(dest)
-    except OSError:
-        meta.unlink()
-        raise
-    with dest.open("rb") as handle:
-        if os.fstat(handle.fileno()).st_ino != hit["identity"][1]:
+    # Keep the verified inode open through the move. Never chmod a replacement.
+    with os.fdopen(
+        os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+    ) as handle:
+        st = os.fstat(handle.fileno())
+        if not os.path.samestat(st, p.lstat()) or identity(p) != hit["identity"]:
             raise ValueError("Файл изменился")
+        info = dict(
+            hit,
+            isolated=dt.datetime.now().strftime("%d.%m.%Y %H:%M"),
+            mode=stat.S_IMODE(st.st_mode) & 0o777,
+            key=key,
+        )
+        write(meta, info)
+        try:
+            p.rename(dest)
+        except OSError:
+            meta.unlink()
+            raise
+        if (
+            not os.path.samestat(st, dest.lstat())
+            or identity(dest)[:4] != hit["identity"][:4]
+        ):
+            raise ValueError("Файл изменился во время изоляции")
         os.fchmod(handle.fileno(), 0o600)
+        info["stored"] = identity(dest)
+        write(meta, info)
 
 
 def vault_item(key):
@@ -202,7 +218,18 @@ def vault_item(key):
     src = VAULT / key
     meta = src.with_suffix(".json")
     info = read(meta)
-    if not info or info.get("key") != key or identity(src)[:4] != info["identity"][:4]:
+    current = identity(src)
+    if (
+        meta.is_symlink()
+        or not isinstance(info, dict)
+        or info.get("key") != key
+        or not isinstance(info.get("identity"), list)
+        or current[:4] != info["identity"][:4]
+        or ("stored" in info and current != info["stored"])
+        or type(info.get("mode")) is not int
+        or not 0 <= info["mode"] <= 0o777
+        or not isinstance(info.get("path"), str)
+    ):
         raise ValueError("Содержимое карантина изменилось")
     return src, meta, info
 
@@ -216,12 +243,25 @@ def purge(key):
 def restore(key):
     src, meta, info = vault_item(key)
     dest = Path(info["path"])
-    if dest.resolve() != dest:
+    if not dest.is_absolute() or dest.resolve() != dest or dest.is_relative_to(VAULT):
         raise ValueError("Путь изменён")
-    with src.open("rb") as handle:
+    with os.fdopen(
+        os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+    ) as handle:
+        st = os.fstat(handle.fileno())
+        if not os.path.samestat(st, src.lstat()) or vault_item(key)[2] != info:
+            raise ValueError("Содержимое карантина изменилось")
         os.link(src, dest, follow_symlinks=False)
-        os.fchmod(handle.fileno(), info["mode"])
-        src.unlink()
+        try:
+            os.fchmod(handle.fileno(), info["mode"])
+            src.unlink()
+        except OSError:
+            if os.path.samestat(st, dest.lstat()):
+                dest.unlink()
+            os.fchmod(handle.fileno(), 0o600)
+            info["stored"] = identity(src)
+            write(meta, info)
+            raise
     meta.unlink()
 
 
@@ -563,6 +603,10 @@ def scan_locked(mode, paths, manual=False):
                 raise failures[0]
         row.pop("last_limit", None)
         row["exit_code"] = rc
+        if not done.is_set() and rc == 0 and row["done"] < row["total"]:
+            missing = row["total"] - row["done"]
+            row["warnings"].append(f"Без результата ClamAV: {missing}")
+            row["errors"] += missing
         row["status"] = verdict(row, rc, done.is_set())
         if row.get("analysis") and row["status"] == "Угроз не найдено":
             row["status"] = "Есть признаки риска"

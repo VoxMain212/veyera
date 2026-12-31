@@ -22,6 +22,7 @@ import power
 import preferences as pref
 import security
 import tray
+import update
 
 BASE = Path(__file__).resolve().parent
 
@@ -234,6 +235,7 @@ class Backend(QObject):
                 else None
             )
             options.update(
+                build=update.VERSION,
                 batteryPaused=power.battery_pause(),
                 metrics=(
                     f"CPU {cpu if cpu is not None else '…'}%   ·   RAM {sample[2]} MiB"

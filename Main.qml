@@ -59,6 +59,12 @@ ApplicationWindow {
         title: "Выберите файл для поиска по SHA-256"
         onAccepted: confirm("vt", selectedFile.toString(), "Открыть VirusTotal в браузере? Сервис получит SHA-256, по которому можно определить известный ему файл. Содержимое и путь Veyera не отправляет.\n"+selectedFile.toString())
     }
+    FileDialog {
+        id: ruleFile
+        title: "Загрузить локальное правило YARA"
+        nameFilters: ["YARA (*.yar *.yara)"]
+        onAccepted: confirm("rule",selectedFile.toString(),"Доверяете источнику? Правило заменит предыдущее и будет применяться в следующих проверках ClamAV.")
+    }
     function selectPath(url) {
         targetPath = url.toString();
         choice = 2;
@@ -66,7 +72,7 @@ ApplicationWindow {
     }
     onPageChanged: if (scroll)
         scroll.contentItem.contentY = 0
-    property var titles: ["Обзор", "Проверка", "История", "Карантин", "Настройки", "События"]
+    property var titles: ["Обзор", "Проверка", "История", "Карантин", "Настройки", "События", "Аудит"]
     property color accent: "#ff586c"
     property color muted: "#aaa7b3"
     property color card: "#1c1c22"
@@ -330,7 +336,7 @@ ApplicationWindow {
                         Image {
                             width: 20
                             height: 20
-                            source: "icons/" + ["home", "scan", "clock", "box", "settings", "radar"][index] + ".svg"
+                            source: "icons/" + ["home", "scan", "clock", "box", "settings", "radar", "pc"][index] + ".svg"
                         }
                         Txt {
                             text: modelData + (index===5 && s.unread ? "  ·  "+s.unread : "")
@@ -363,7 +369,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyera  0.7.0   /   Linux"
+                text: "Veyera  0.8.0   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -867,6 +873,48 @@ ApplicationWindow {
             ColumnLayout {
                 width: scroll.availableWidth
                 spacing: 12
+                Title {
+                    visible: page===6
+                    text: s.work ? "Идёт проверка…" : "Локальные проверки"
+                }
+                Repeater {
+                    model: page===6 ? [
+                        ["system","Настройки системы","Права доступа, системные файлы и PATH"],
+                        ["processes","Запущенные процессы","Программы из временных папок или с удалённым файлом"],
+                        ["packages","Целостность пакетов","Сверка с локальной базой · может занять несколько минут"],
+                        ["updates","Доступные исправления","По кэшу пакетов, включая обычные обновления в Arch и Debian"]
+                    ] : []
+                    delegate: Line {
+                        required property var modelData
+                        heading:modelData[1]
+                        detail:modelData[2]
+                        enabled:!s.work
+                        button:"Проверить"
+                        onTapped:run("audit",modelData[0])
+                    }
+                }
+                Line {
+                    visible:page===6
+                    heading:"Контроль системных файлов"
+                    detail:"Изменения ключевых файлов /etc · каждые 15 секунд"
+                    button:s.watch_system ? "Отключить" : "Включить"
+                    onTapped:run("watch_system",s.watch_system ? "off":"on")
+                }
+                Line {
+                    visible:page===6
+                    heading:s.yara ? "YARA · правило активно" : "Локальное правило YARA"
+                    detail:"Поддерживаемое ClamAV подмножество · до 1 МиБ"
+                    enabled:!s.work && !s.busy
+                    button:s.yara ? "Отключить" : "Загрузить"
+                    onTapped:s.yara ? run("yara_off") : ruleFile.open()
+                }
+                Line {
+                    visible:page===6
+                    heading:"Отчёты аудита"
+                    detail:"Изменения могут быть связаны с обычными обновлениями"
+                    button:"События"
+                    onTapped:page=5
+                }
                 Line {
                     visible: page===5
                     heading: "Поиск по SHA-256"

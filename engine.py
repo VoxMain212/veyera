@@ -133,6 +133,14 @@ def private_tmp_dirs(folder=Path("/tmp")):
 def arguments(paths, mode="full", excluded=()):
     return [
         "/usr/bin/clamscan",
+        *(
+            [
+                "--database=/var/lib/clamav",
+                "--database=" + str(pref.ROOT / "custom.yar"),
+            ]
+            if pref.get("yara")
+            else []
+        ),
         "--recursive",
         "--verbose",
         "--alert-exceeds-max=yes",
@@ -381,6 +389,7 @@ def react(row, hit, observed):
     path = hit["path"]
     if (
         action == "quarantine"
+        and not hit["signature"].startswith("YARA.")
         and row["mode"] == "downloads"
         and path in row["paths"]
         and observed

@@ -203,7 +203,9 @@ class Backend(QObject):
                 except OSError:
                     pass
             options = {
-                key: pref.get(key) for key in pref.DEFAULTS if key != "startup_snapshot"
+                key: pref.get(key)
+                for key in pref.DEFAULTS
+                if key not in ("startup_snapshot", "system_snapshot")
             }
             directory = pref.ROOT / "activity"
             revision = directory.stat().st_mtime_ns if directory.exists() else 0
@@ -395,7 +397,19 @@ class Backend(QObject):
     @Slot(str, str)
     def action(self, op, arg):
         try:
-            if op == "health":
+            if op == "audit" and arg in ("system", "processes", "packages", "updates"):
+                self.background("audit", [str(BASE / "audit.py"), arg])
+            elif op == "rule":
+                self.background(
+                    "audit", [str(BASE / "audit.py"), "rule", QUrl(arg).toLocalFile()]
+                )
+            elif op == "watch_system":
+                pref.put("watch_system", arg == "on")
+                if arg != "on":
+                    pref.put("system_snapshot", {})
+            elif op == "yara_off":
+                pref.put("yara", False)
+            elif op == "health":
                 self.background("health", [str(BASE / "health.py")])
             elif op == "read":
                 if self.activity:

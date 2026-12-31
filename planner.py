@@ -37,6 +37,7 @@ def generation(base=Path("/var/lib/clamav")):
                     Path(__file__),
                     Path(__file__).with_name("engine.py"),
                     Path(__file__).with_name("security.py"),
+                    *([pref.ROOT / "custom.yar"] if pref.get("yara") else []),
                     *entries,
                 ]
             ]

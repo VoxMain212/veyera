@@ -188,6 +188,8 @@ def monitor():
     import security
 
     e.setup()
+    import audit
+
     next_startup = 0
     last_mode = None
     last_mounts = None
@@ -197,6 +199,11 @@ def monitor():
     while True:
         if time.monotonic() >= next_startup:
             next_startup = time.monotonic() + 15
+            if pref.get("watch_system"):
+                try:
+                    audit.watch()
+                except OSError as err:
+                    security.record("Ошибка контроля файлов", str(err))
             if pref.get("startup"):
                 try:
                     security.compare_startup(Path.home())

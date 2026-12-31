@@ -190,6 +190,7 @@ def monitor():
     e.setup()
     import audit
 
+    next_update = 0
     next_startup = 0
     last_mode = None
     last_mounts = None
@@ -197,6 +198,12 @@ def monitor():
     pending = {}
     previous = None
     while True:
+        if time.monotonic() >= next_update:
+            next_update = time.monotonic() + 300
+            if pref.get("updates") and time.time() - pref.get("checked") >= 86400:
+                sp.Popen(
+                    ["/usr/bin/python3", str(Path(__file__).with_name("update.py"))]
+                )
         if time.monotonic() >= next_startup:
             next_startup = time.monotonic() + 15
             if pref.get("watch_system"):

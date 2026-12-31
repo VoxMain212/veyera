@@ -7,6 +7,12 @@ from pathlib import Path
 
 ROOT = Path.home() / ".local/state/veyra"
 DEFAULTS = {
+    "language": "ru",
+    "light": False,
+    "welcome": True,
+    "updates": False,
+    "checked": 0,
+    "latest": "",
     "watch_system": False,
     "system_snapshot": {},
     "yara": False,

@@ -20,3 +20,49 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install PySide6-Essentials==6.9.3
       - run: .venv/bin/python -m unittest discover -s tests -v
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          curl -fsSL --retry 3 https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz -o "$RUNNER_TEMP/nfpm.tar.gz"
+          echo "494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP" nfpm
+          PATH="$RUNNER_TEMP:$PATH" ./packaging/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyera-linux
+          path: dist/
+  install:
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ["archlinux:base", "debian:13", "ubuntu:26.04", "fedora:43"]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: veyera-linux
+          path: dist
+      - run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          docker run --rm -v "$PWD:/packages:ro" -e DEBIAN_FRONTEND=noninteractive -e QT_QPA_PLATFORM=offscreen -e QT_QUICK_BACKEND=software "${{ matrix.distro }}" sh -ec '
+            cd /packages
+            if command -v pacman; then
+              pacman -Syu --noconfirm
+              pacman -U --noconfirm ./*.pkg.tar.zst
+            elif command -v apt-get; then
+              apt-get update
+              apt-get install -y --no-install-recommends ./*.deb
+            else
+              dnf install -y ./*.rpm
+            fi
+            timeout 40 veyera --preview /tmp/preview.png
+            test -s /tmp/preview.png
+          '

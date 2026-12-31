@@ -159,3 +159,16 @@ class Interface(unittest.TestCase):
         self.assertEqual(self.window.property("page"), 5)
         self.click(802, 51)
         self.assertIn(("read", ""), self.api.calls)
+
+    def test_wizard(self):
+        import localize
+
+        self.api.data.update(
+            welcome=True, language="en", catalog=localize.CATALOG, light=True
+        )
+        self.api.changed.emit()
+        QTest.qWait(120)
+        self.assertTrue(self.window.property("light"))
+        self.assertTrue(self.window.property("english"))
+        self.click(493, 483)
+        self.assertIn(("welcome", ""), self.api.calls)

@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Veyera
+Comment=ClamAV desktop scanner
+Comment[ru]=Проверка файлов и системы с ClamAV
+Exec=/usr/bin/python3 "/usr/lib/veyera/main.py"
+Icon=veyera
+Terminal=false
+Categories=System;Security;
+Keywords=Veyra;ClamAV;Scanner;Антивирус;
+Actions=GameOn;GameOff;
+
+[Desktop Action GameOn]
+Name=Game mode
+Name[ru]=Включить игровой режим
+Exec=/usr/bin/python3 "/usr/lib/veyera/power.py" on
+
+[Desktop Action GameOff]
+Name=Resume scans
+Name[ru]=Возобновить проверки
+Exec=/usr/bin/python3 "/usr/lib/veyera/power.py" off

@@ -1,3 +1,5 @@
+import localize
+
 """Desktop tray and per-session launch routing."""
 
 import os
@@ -90,15 +92,35 @@ class Tray(QObject):
         self.icon.setVisible(enabled)
         self.win.setProperty("trayActive", enabled)
         self.quick.setEnabled(not (d.get("busy") or d.get("game")))
+        tr = localize.text if d.get("language") == "en" else str
+        for action, title in zip(
+            self.menu.actions(),
+            [
+                "Открыть Veyera",
+                "Быстрая проверка",
+                "Игровой режим",
+                "История",
+                "",
+                "Выйти из интерфейса",
+            ],
+        ):
+            if title:
+                action.setText(tr(title))
         self.pause.setText(
-            "Отключить ручную паузу" if d.get("manual") else "Включить игровой режим"
+            tr(
+                "Отключить ручную паузу"
+                if d.get("manual")
+                else "Включить игровой режим"
+            )
         )
         progress = d.get("current", {}).get("percent")
         text = (
-            "Пауза"
+            tr("Пауза")
             if d.get("game")
-            else ("Проверка " + (str(progress) + "%" if progress is not None else ""))
+            else (
+                tr("Проверка ") + (str(progress) + "%" if progress is not None else "")
+            )
             if d.get("busy")
-            else "Готово"
+            else tr("Готово")
         )
         self.icon.setToolTip("Veyera · " + text)

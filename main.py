@@ -17,6 +17,7 @@ import engine as e
 import events
 import guard
 import health
+import localize
 import power
 import preferences as pref
 import security
@@ -136,7 +137,11 @@ class Backend(QObject):
 
     @Property("QVariantMap", notify=changed)
     def state(self):
-        return self.data
+        return (
+            localize.state(self.data)
+            if self.data.get("language") == "en"
+            else self.data
+        )
 
     @Slot()
     def refresh(self):
@@ -345,7 +350,12 @@ class Backend(QObject):
             if hasattr(self, "timer"):
                 self.timer.setInterval(2500 if running else 15000)
         except Exception as exc:
-            self.message.emit(str(exc))
+            self.notify(str(exc))
+
+    def notify(self, msg):
+        self.message.emit(
+            localize.text(msg) if self.data.get("language") == "en" else msg
+        )
 
     def background(self, kind, args):
         if self.task is not None:
@@ -383,7 +393,7 @@ class Backend(QObject):
                 )
             if kind not in ("health", "audit"):
                 security.record(msg, kind="settings")
-            self.message.emit(msg)
+            self.notify(msg)
             process.deleteLater()
             self.last = -100
             self.refresh()
@@ -397,7 +407,25 @@ class Backend(QObject):
     @Slot(str, str)
     def action(self, op, arg):
         try:
-            if op == "audit" and arg in ("system", "processes", "packages", "updates"):
+            if op == "language" and arg in ("ru", "en"):
+                pref.put("language", arg)
+            elif op == "welcome":
+                pref.put("welcome", False)
+                if (
+                    not events.STATE.exists()
+                    or e.ctl("is-active", "--quiet", events.UNIT).returncode
+                ):
+                    events.configure()
+            elif op == "check":
+                self.background("audit", [str(BASE / "update.py"), "--manual"])
+            elif op == "project":
+                QDesktopServices.openUrl(QUrl("https://github.com/VoxMain212/veyera"))
+            elif op == "audit" and arg in (
+                "system",
+                "processes",
+                "packages",
+                "updates",
+            ):
                 self.background("audit", [str(BASE / "audit.py"), arg])
             elif op == "rule":
                 self.background(
@@ -442,6 +470,8 @@ class Backend(QObject):
                 "startup",
                 "analysis",
                 "burst",
+                "light",
+                "updates",
                 "adaptive",
                 "battery",
                 "extended",
@@ -499,7 +529,7 @@ class Backend(QObject):
                     else access.commands(pref.get("folders"))
                 )
                 QGuiApplication.clipboard().setText(command)
-                self.message.emit(
+                self.notify(
                     "Команда скопирована. Проверьте её перед запуском в терминале."
                 )
                 return
@@ -597,7 +627,7 @@ class Backend(QObject):
             elif op == "refresh":
                 self.last = -100
                 self.refresh()
-                self.message.emit(
+                self.notify(
                     "FreshClam работает" if self.auto else "Проверьте службу FreshClam"
                 )
                 return
@@ -629,11 +659,11 @@ class Backend(QObject):
                 QGuiApplication.clipboard().setText(
                     "sudo systemctl enable --now clamav-freshclam.service"
                 )
-                self.message.emit("Команда скопирована")
+                self.notify("Команда скопирована")
             self.last = -100
             self.refresh()
         except Exception as exc:
-            self.message.emit(str(exc))
+            self.notify(str(exc))
 
 
 if __name__ == "__main__":

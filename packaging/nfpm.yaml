@@ -1,0 +1,37 @@
+name: veyera
+arch: amd64
+platform: linux
+version: "${VERSION}"
+release: "1"
+maintainer: VoxMain212 <VoxMain212@users.noreply.github.com>
+description: Linux desktop antivirus interface for ClamAV
+homepage: https://github.com/VoxMain212/veyera
+license: MIT
+contents:
+  - src: "./*.py"
+    dst: /usr/lib/veyera/
+  - src: ./Main.qml
+    dst: /usr/lib/veyera/Main.qml
+  - src: ./en.json
+    dst: /usr/lib/veyera/en.json
+  - src: ./VERSION
+    dst: /usr/lib/veyera/VERSION
+  - src: ./icons/*.svg
+    dst: /usr/lib/veyera/icons/
+  - src: ./icons/logo.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/veyera.svg
+  - src: ./LICENSE
+    dst: /usr/share/licenses/veyera/LICENSE
+  - src: ./packaging/veyera
+    dst: /usr/bin/veyera
+    file_info:
+      mode: 0755
+  - src: ./packaging/io.github.VoxMain212.Veyra.desktop
+    dst: /usr/share/applications/io.github.VoxMain212.Veyra.desktop
+overrides:
+  archlinux:
+    depends: [python, pyside6, qt6-declarative, qt6-svg, clamav, libnotify, python-dbus, util-linux, systemd]
+  deb:
+    depends: [python3, python3-pyside6.qtquick, python3-pyside6.qtwidgets, python3-pyside6.qtnetwork, python3-pyside6.qtqml, libqt6svg6, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-dialogs, qml6-module-qtquick-layouts, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, clamav, libnotify-bin, python3-dbus, util-linux, systemd]
+  rpm:
+    depends: [python3, python3-pyside6, qt6-qtdeclarative, qt6-qtsvg, clamav, libnotify, python3-dbus, util-linux, systemd]

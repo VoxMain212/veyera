@@ -15,6 +15,8 @@ ApplicationWindow {
     color: "#101014"
     property var s: api.state
     property int page: 0
+    property var selectedDays: s.days || [0,1,2,3,4,5,6]
+    property string timerSpec: String(hr.value)+"|"+String(minutes.value)+"|"+selectedDays.join(",")
     property int choice: 0
     property string targetPath: ""
     property bool trayActive: false
@@ -361,7 +363,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyera  0.6.0   /   Linux"
+                text: "Veyera  0.7.0   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -389,9 +391,9 @@ ApplicationWindow {
                 onTapped: run("read")
             }
             Btn {
-                label: s.detected ? "Игра  ·  Пауза" : s.game ? "Игровой режим   •   Вкл" : "Игровой режим"
+                label: s.batteryPaused ? "Пауза · батарея" : s.detected ? "Игра  ·  Пауза" : s.game ? "Игровой режим   •   Вкл" : "Игровой режим"
                 primary: s.game
-                onTapped: run("game", s.game ? "off" : "on")
+                onTapped: s.batteryPaused ? run("battery","off") : run("game", s.game ? "off" : "on")
             }
         }
         Panel {
@@ -822,7 +824,7 @@ ApplicationWindow {
                 Column {
                     spacing: 5
                     Txt {
-                        text: "Профиль: " + (profiles[s.profile] || "Стандарт")
+                        text: s.metrics || "Профиль: " + (profiles[s.profile] || "Стандарт")
                         font.weight: 550
                     }
                     Txt {
@@ -1060,12 +1062,23 @@ ApplicationWindow {
                         onTapped: run("usb_start", modelData.id)
                     }
                 }
+                Line {
+                    visible: page===4
+                    heading: "Самодиагностика"
+                    detail: s.metrics || "Движок, базы, службы и тестовая сигнатура"
+                    button:"Проверить"
+                    enabled: !s.work
+                    onTapped: run("health")
+                }
                 Title {
                     visible: page===4
                     text: "Контроль изменений"
                 }
                 Repeater {
                     model: page===4 ? [
+                        ["adaptive","Адаптивная нагрузка","Замедлять сканер при загрузке процессора выше 75%"],
+                        ["battery","Пауза при работе от батареи","Возобновлять проверку при подключении питания"],
+                        ["extended","Расширенный кэш","Умная проверка также для USB, полной и выборочной"],
                         ["burst","Массовые изменения","30 разных файлов за 10 секунд в папках мониторинга"],
                         ["startup","Автозагрузка","Изменения ярлыков и служб systemd · каждые 15 секунд"],
                         ["analysis","Анализ файлов","Признаки риска в программах и скриптах · без автоизоляции"]
@@ -1318,16 +1331,30 @@ ApplicationWindow {
                 }
                 Line {
                     visible: page === 4
-                    heading: "Ежедневная быстрая проверка"
-                    detail: s.hour < 0 ? "Расписание выключено" : "Ежедневно в " + s.hour + ":00 по местному времени"
+                    heading: "Быстрая проверка по дням недели"
+                    detail: s.hour < 0 ? "Расписание выключено" : (s.days||[]).map(d=>["Пн","Вт","Ср","Чт","Пт","Сб","Вс"][d]).join(" ")+" · "+s.hour+":"+String(s.minute||0).padStart(2,"0")
                     button: s.hour < 0 ? "Включить" : "Отключить"
-                    onTapped: run("schedule", s.hour < 0 ? String(hr.value) : "-1")
+                    onTapped: run("schedule", s.hour < 0 ? timerSpec : "-1|0|")
+                }
+                Row {
+                    visible: page===4
+                    spacing: 6
+                    Repeater {
+                        model: ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"]
+                        delegate: Btn {
+                            required property string modelData
+                            required property int index
+                            label:modelData
+                            primary:selectedDays.includes(index)
+                            onTapped:selectedDays=primary ? selectedDays.filter(d=>d!==index) : selectedDays.concat([index])
+                        }
+                    }
                 }
                 RowLayout {
-                    visible: page === 4
-                    spacing: 16
+                    visible: page===4
+                    spacing: 9
                     Txt {
-                        text: "Час запуска"
+                        text: "Час"
                         color: muted
                     }
                     Btn {
@@ -1337,16 +1364,20 @@ ApplicationWindow {
                     Txt {
                         id: hr
                         property int value: s.hour >= 0 ? s.hour : 12
-                        text: String(value).padStart(2, "0") + ":00"
+                        text: String(value).padStart(2, "0")
                         font.weight: 600
                     }
                     Btn {
                         label: "+"
                         onTapped: hr.value = (hr.value + 1) % 24
                     }
+                    Txt { text: "Мин" }
+                    Btn { label:"−"; onTapped:minutes.value=(minutes.value+59)%60 }
+                    Txt { id:minutes; property int value:s.minute||0; text:String(value).padStart(2,"0") }
+                    Btn { label:"+"; onTapped:minutes.value=(minutes.value+1)%60 }
                     Btn {
-                        label: s.hour >= 0 ? "Применить" : "Включить по времени"
-                        onTapped: run("schedule", String(hr.value))
+                        label: s.hour >= 0 ? "Применить" : "Включить"
+                        onTapped: run("schedule", timerSpec)
                     }
                 }
                 Line {

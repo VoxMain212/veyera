@@ -254,3 +254,15 @@ class V04(unittest.TestCase):
                     p.observe(path + ": OK")
         self.assertAlmostEqual(p.row["eta"], 23, delta=1)
         p.close(False)
+
+    def test_extended_cache(self):
+        self.clean()
+        pref.put("extended", True)
+        for mode in ("full", "usb", "custom"):
+            p = self.plan(mode)
+            self.assertEqual(p.row["cached"], 1)
+            p.close(True)
+        for mode in ("appimage", "retry", "vault"):
+            p = self.plan(mode)
+            self.assertEqual(p.row["cached"], 0)
+            p.close(True)

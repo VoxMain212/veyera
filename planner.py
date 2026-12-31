@@ -36,6 +36,7 @@ def generation(base=Path("/var/lib/clamav")):
                     Path("/usr/bin/clamscan"),
                     Path(__file__),
                     Path(__file__).with_name("engine.py"),
+                    Path(__file__).with_name("security.py"),
                     *entries,
                 ]
             ]
@@ -166,7 +167,10 @@ class Plan:
 
     def prepare(self, publish, stop):
         r = self.row
-        smart = r["mode"] in ("quick", "downloads") and pref.get("smart")
+        smart = pref.get("smart") and (
+            r["mode"] in ("quick", "downloads")
+            or (pref.get("extended") and r["mode"] in ("full", "usb", "custom"))
+        )
         self.gen = generation() if smart else None
         if self.gen:
             self.db = sqlite3.connect(pref.ROOT / "clean.sqlite", timeout=3)

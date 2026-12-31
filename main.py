@@ -16,6 +16,7 @@ import access
 import engine as e
 import events
 import guard
+import health
 import power
 import preferences as pref
 import security
@@ -61,7 +62,7 @@ def enabled(unit):
     )
 
 
-def schedule(hour):
+def schedule(hour, days, minute):
     folder = e.HOME / ".config/systemd/user"
     folder.mkdir(parents=True, exist_ok=True)
     name = "veyra-quick"
@@ -70,6 +71,7 @@ def schedule(hour):
         if res.returncode:
             raise RuntimeError(res.stderr)
         return
+    calendar = health.calendar(days, hour, minute)
     path = str(BASE / "engine.py")
     if any(c in path for c in '"%$\\\n'):
         raise ValueError("Установите Veyera в каталог без спецсимволов")
@@ -77,7 +79,7 @@ def schedule(hour):
         f'[Unit]\nDescription=Veyera quick scan\n[Service]\nType=exec\nSlice=veyra.slice\nIOSchedulingClass=idle\nExecStart=/usr/bin/python3 "{path}" quick\n'
     )
     (folder / (name + ".timer")).write_text(
-        f"[Unit]\nDescription=Veyera daily scan\n[Timer]\nOnCalendar=*-*-* {hour:02}:00:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n"
+        f"[Unit]\nDescription=Veyera daily scan\n[Timer]\nOnCalendar={calendar}\nPersistent=true\n[Install]\nWantedBy=timers.target\n"
     )
     for args in [
         ("daemon-reload",),
@@ -88,6 +90,8 @@ def schedule(hour):
         if res.returncode:
             raise RuntimeError(res.stderr)
     e.write(e.ROOT / "hour.json", hour)
+    pref.put("days", days)
+    pref.put("minute", minute)
 
 
 class Backend(QObject):
@@ -208,7 +212,27 @@ class Backend(QObject):
                 or self.data.get("read_until") != options["read_until"]
             ):
                 self.activity = security.journal()
+            sample = power.resources() if running else None
+            previous = getattr(self, "sample", None)
+            self.sample = sample
+            cpu = (
+                max(
+                    0,
+                    round(
+                        (sample[1] - previous[1])
+                        / max(1, (sample[0] - previous[0]) * 10000)
+                    ),
+                )
+                if sample and previous
+                else None
+            )
             options.update(
+                batteryPaused=power.battery_pause(),
+                metrics=(
+                    f"CPU {cpu if cpu is not None else '…'}%   ·   RAM {sample[2]} MiB"
+                    if sample
+                    else ""
+                ),
                 revision=revision,
                 activity=self.activity,
                 unread=sum(r["unread"] for r in self.activity),
@@ -331,7 +355,13 @@ class Backend(QObject):
             if self.task is not process:
                 return
             self.task = None
-            if kind == "vt":
+            if kind in ("health", "audit"):
+                msg = (
+                    "Результат в разделе «События»"
+                    if code == 0
+                    else "Не удалось выполнить диагностику"
+                )
+            elif kind == "vt":
                 url = bytes(process.readAllStandardOutput()).decode().strip()
                 if (
                     code == 0
@@ -349,7 +379,8 @@ class Backend(QObject):
                     if code == 0
                     else "Отмена или ошибка настройки. Проверьте Polkit, пути и журнал служб."
                 )
-            security.record(msg, kind="settings")
+            if kind not in ("health", "audit"):
+                security.record(msg, kind="settings")
             self.message.emit(msg)
             process.deleteLater()
             self.last = -100
@@ -364,7 +395,9 @@ class Backend(QObject):
     @Slot(str, str)
     def action(self, op, arg):
         try:
-            if op == "read":
+            if op == "health":
+                self.background("health", [str(BASE / "health.py")])
+            elif op == "read":
                 if self.activity:
                     pref.put("read_until", self.activity[0]["key"])
             elif op == "answer":
@@ -388,7 +421,17 @@ class Backend(QObject):
                 if arg == "on":
                     access.templates(folders)
                 self.background("polkit", [str(BASE / "access.py"), arg, *folders])
-            elif op in ("smart", "tray", "game_auto", "startup", "analysis", "burst"):
+            elif op in (
+                "smart",
+                "tray",
+                "game_auto",
+                "startup",
+                "analysis",
+                "burst",
+                "adaptive",
+                "battery",
+                "extended",
+            ):
                 if op == "startup" and arg == "off":
                     pref.put("startup_snapshot", {})
                 pref.put(op, arg == "on")
@@ -545,7 +588,8 @@ class Backend(QObject):
                 )
                 return
             elif op == "schedule":
-                schedule(int(arg))
+                hour, minute, days = arg.split("|")
+                schedule(int(hour), [int(d) for d in days.split(",") if d], int(minute))
             elif op == "isolate":
                 hit = next((x for x in self.data["hits"] if x["path"] == arg), None)
                 if hit is None:

@@ -7,6 +7,11 @@ from pathlib import Path
 
 ROOT = Path.home() / ".local/state/veyra"
 DEFAULTS = {
+    "adaptive": False,
+    "battery": False,
+    "extended": False,
+    "days": list(range(7)),
+    "minute": 0,
     "burst": True,
     "startup": False,
     "startup_snapshot": {},

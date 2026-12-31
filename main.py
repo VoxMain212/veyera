@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QProcess, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
@@ -18,6 +18,7 @@ import events
 import guard
 import power
 import preferences as pref
+import security
 import tray
 
 BASE = Path(__file__).resolve().parent
@@ -122,6 +123,7 @@ class Backend(QObject):
             valid=False,
             auto=False,
         )
+        self.task = None
         self.last = -100
         self.refresh()
         self.timer = QTimer(self)
@@ -196,7 +198,22 @@ class Backend(QObject):
                     current["elapsed"] = max(0, int(time.time() - started))
                 except OSError:
                     pass
-            options = {key: pref.get(key) for key in pref.DEFAULTS}
+            options = {
+                key: pref.get(key) for key in pref.DEFAULTS if key != "startup_snapshot"
+            }
+            directory = pref.ROOT / "activity"
+            revision = directory.stat().st_mtime_ns if directory.exists() else 0
+            if (
+                self.data.get("revision") != revision
+                or self.data.get("read_until") != options["read_until"]
+            ):
+                self.activity = security.journal()
+            options.update(
+                revision=revision,
+                activity=self.activity,
+                unread=sum(r["unread"] for r in self.activity),
+                work=self.task is not None,
+            )
             state = e.read(events.STATE, {})
             dismissed = e.read(e.ROOT / "dismissed.json", [])
             saved = e.pending()
@@ -250,12 +267,28 @@ class Backend(QObject):
             if old and not legacy:
                 self.records.append(old)
             hits = []
+            ask = {}
+            answered = e.read(e.ROOT / "answers.json", [])
             for row in self.records:
                 if row.get("mode") == "vault":
                     continue
                 for hit in row["hits"]:
                     if hit not in hits and Path(hit["path"]).is_file():
                         hits.append(hit)
+                        if (
+                            hit.get("ask")
+                            and not ask
+                            and row["key"] + hit["path"] not in answered
+                        ):
+                            try:
+                                if e.identity(Path(hit["path"])) == hit.get("identity"):
+                                    ask = dict(
+                                        path=hit["path"],
+                                        key=row["key"] + hit["path"],
+                                        signature=hit["signature"],
+                                    )
+                            except (OSError, ValueError):
+                                pass
             vault = [
                 e.read(p) for p in e.VAULT.glob("*.json") if p.with_suffix("").exists()
             ]
@@ -276,6 +309,7 @@ class Backend(QObject):
                 valid=self.valid,
                 reports=self.records,
                 hits=hits,
+                ask=ask,
                 vault=[v for v in vault if v],
                 current=current,
             )
@@ -287,10 +321,76 @@ class Backend(QObject):
         except Exception as exc:
             self.message.emit(str(exc))
 
+    def background(self, kind, args):
+        if self.task is not None:
+            raise ValueError("Дождитесь завершения операции")
+        process = QProcess(self)
+        self.task = process
+
+        def finish(code):
+            if self.task is not process:
+                return
+            self.task = None
+            if kind == "vt":
+                url = bytes(process.readAllStandardOutput()).decode().strip()
+                if (
+                    code == 0
+                    and re.fullmatch(
+                        r"https://www[.]virustotal[.]com/gui/file/[a-f0-9]{64}", url
+                    )
+                    and QDesktopServices.openUrl(QUrl(url))
+                ):
+                    msg = "Открыт поиск по SHA-256 в VirusTotal"
+                else:
+                    msg = "Не удалось вычислить хеш или открыть браузер"
+            else:
+                msg = (
+                    "Команда выполнена. Проверьте состояние служб."
+                    if code == 0
+                    else "Отмена или ошибка настройки. Проверьте Polkit, пути и журнал служб."
+                )
+            security.record(msg, kind="settings")
+            self.message.emit(msg)
+            process.deleteLater()
+            self.last = -100
+            self.refresh()
+
+        process.finished.connect(lambda code, status: finish(code))
+        process.errorOccurred.connect(
+            lambda err: finish(1) if err == QProcess.FailedToStart else None
+        )
+        process.start("/usr/bin/python3", args)
+
     @Slot(str, str)
     def action(self, op, arg):
         try:
-            if op in ("smart", "tray", "game_auto"):
+            if op == "read":
+                if self.activity:
+                    pref.put("read_until", self.activity[0]["key"])
+            elif op == "answer":
+                asked = self.data.get("ask", {})
+                if not asked or arg != asked["key"]:
+                    raise ValueError("Запрос изменился")
+                answers = e.read(e.ROOT / "answers.json", [])
+                e.write(e.ROOT / "answers.json", (answers + [arg])[-1000:])
+                security.record("Файл оставлен на месте", asked["path"])
+            elif op == "reaction":
+                pref.put("reaction", arg)
+            elif op == "vt":
+                path = QUrl(arg).toLocalFile()
+                if not path:
+                    raise ValueError("Выберите локальный файл")
+                self.background("vt", [str(BASE / "security.py"), path])
+            elif op == "polkit":
+                if arg not in ("on", "off"):
+                    raise ValueError("Неизвестный режим")
+                folders = pref.get("folders")
+                if arg == "on":
+                    access.templates(folders)
+                self.background("polkit", [str(BASE / "access.py"), arg, *folders])
+            elif op in ("smart", "tray", "game_auto", "startup", "analysis", "burst"):
+                if op == "startup" and arg == "off":
+                    pref.put("startup_snapshot", {})
                 pref.put(op, arg == "on")
                 if op == "game_auto" and arg != "on":
                     power.AUTO.unlink(missing_ok=True)
@@ -363,6 +463,7 @@ class Backend(QObject):
                 if self.data.get("busy"):
                     raise ValueError("Дождитесь завершения проверки")
                 e.purge(arg)
+                security.record("Файл удалён из карантина", arg, "vault")
             elif op == "guard":
                 guard.configure(arg == "on")
             elif op == "discard":
@@ -450,10 +551,12 @@ class Backend(QObject):
                 if hit is None:
                     raise ValueError("Проверьте файл заново")
                 e.isolate(hit)
+                security.record("Файл изолирован", arg, "vault")
             elif op == "restore":
                 if self.data.get("busy"):
                     raise ValueError("Дождитесь завершения проверки")
                 e.restore(arg)
+                security.record("Файл восстановлен", arg, "vault")
             elif op == "report":
                 QDesktopServices.openUrl(
                     QUrl.fromLocalFile(self.records[int(arg)]["log"])

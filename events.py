@@ -185,14 +185,23 @@ WantedBy=default.target
 
 def monitor():
     import engine as e
+    import security
 
     e.setup()
+    next_startup = 0
     last_mode = None
     last_mounts = None
     devices = {}
     pending = {}
     previous = None
     while True:
+        if time.monotonic() >= next_startup:
+            next_startup = time.monotonic() + 15
+            if pref.get("startup"):
+                try:
+                    security.compare_startup(Path.home())
+                except OSError as err:
+                    security.record("Ошибка контроля автозагрузки", str(err))
         mode = pref.get("usb")
         gm = sync_game(pref.get("game_auto"))
         mounts = mount_ids() if mode != "off" else {}
@@ -206,6 +215,8 @@ def monitor():
             devices = fresh
             last_mode = mode
             last_mounts = mounts
+            if added:
+                security.record("Подключён USB", ", ".join(added.values()), "usb")
             if added and mode == "ask":
                 notify(
                     "Подключён USB-накопитель. Откройте Veyera и выберите «Проверить» или «Пропустить»."

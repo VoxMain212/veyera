@@ -7,6 +7,12 @@ from pathlib import Path
 
 ROOT = Path.home() / ".local/state/veyra"
 DEFAULTS = {
+    "burst": True,
+    "startup": False,
+    "startup_snapshot": {},
+    "read_until": "",
+    "reaction": "notify",
+    "analysis": True,
     "folders": [str(Path.home() / "Downloads")],
     "recursive": False,
     "smart": True,
@@ -30,6 +36,8 @@ def get(key):
 def put(key, value):
     if key not in DEFAULTS or type(value) is not type(DEFAULTS[key]):
         raise ValueError("Неверное значение")
+    if key == "reaction" and value not in ("notify", "ask", "quarantine"):
+        raise ValueError("Недопустимое действие")
     if key == "usb" and value not in ("ask", "auto", "off"):
         raise ValueError("Неизвестный режим USB")
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)

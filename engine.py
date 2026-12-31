@@ -18,6 +18,8 @@ from pathlib import Path
 import appimage
 import planner
 import power
+import preferences as pref
+import security
 
 HOME = Path.home()
 ROOT = HOME / ".local/state/veyra"
@@ -373,6 +375,31 @@ def run(mode, paths, manual=False):
             signal.signal(signal.SIGTERM, previous)
 
 
+def react(row, hit, observed):
+    action = pref.get("reaction")
+    path = hit["path"]
+    if (
+        action == "quarantine"
+        and row["mode"] == "downloads"
+        and path in row["paths"]
+        and observed
+        and observed[0] == path
+    ):
+        try:
+            if planner.fingerprint(path) != observed[1]:
+                raise ValueError("Файл изменился во время проверки")
+            isolate(hit)
+            hit["isolated"] = True
+            security.record("Автоматический карантин", path, "vault", True)
+            return
+        except (ValueError, OSError) as exc:
+            security.record("Не удалось изолировать", str(exc), "warning")
+            action = "ask"
+    if action == "ask":
+        hit["ask"] = True
+    security.record("ClamAV · " + hit["signature"], path, "hit")
+
+
 def scan_locked(mode, paths, manual=False):
     saved = pending()
     continuing = mode == "resume"
@@ -480,13 +507,43 @@ def scan_locked(mode, paths, manual=False):
 
             reporter = threading.Thread(target=refresh_progress, daemon=True)
             reporter.start()
+            inspect_enabled = pref.get("analysis") and mode in (
+                "custom",
+                "quick",
+                "appimage",
+                "downloads",
+                "usb",
+                "retry",
+            )
+
             try:
                 with proc:
                     for line in proc.stdout:
                         line = line.rstrip("\r\n")
                         with lock:
+                            observed = plan.current
                             plan.observe(line)
+                            if (
+                                inspect_enabled
+                                and line.startswith("Scanning /")
+                                and plan.current
+                            ):
+                                path = plan.current[0]
+                                flags = security.inspect_file(Path(path))
+                                if flags:
+                                    note = ", ".join(flags) + " — " + path
+                                    if len(row.setdefault("analysis", [])) < 30:
+                                        row["analysis"].append(note)
+                                        security.record(
+                                            "Требует внимания",
+                                            note,
+                                            "analysis",
+                                            len(row["analysis"]) == 1,
+                                        )
+                            count = len(row["hits"])
                             update(row, line)
+                            if mode != "vault" and len(row["hits"]) > count:
+                                react(row, row["hits"][-1], observed)
                             dirty.set()
                     rc = proc.wait()
             finally:
@@ -497,6 +554,8 @@ def scan_locked(mode, paths, manual=False):
         row.pop("last_limit", None)
         row["exit_code"] = rc
         row["status"] = verdict(row, rc, done.is_set())
+        if row.get("analysis") and row["status"] == "Угроз не найдено":
+            row["status"] = "Есть признаки риска"
         if row["status"] == "Ошибка сканера":
             row["warnings"].append(
                 f"ClamAV завершился с кодом {rc}. Проверьте базы и лимит памяти."
@@ -547,6 +606,10 @@ def scan_locked(mode, paths, manual=False):
         and row["status"] not in ("Остановлено", "Ошибка сканера", "Ошибка запуска")
     ):
         clear_progress()
+    if mode != "downloads" or row["hits"] or row["errors"] or row.get("analysis"):
+        security.record(
+            row["title"], row["status"] + " · " + str(row["count"]) + " файлов", "scan"
+        )
     CURRENT.unlink(missing_ok=True)
     if (
         mode != "downloads"

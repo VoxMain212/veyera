@@ -148,3 +148,14 @@ class Interface(unittest.TestCase):
         QTest.qWait(70)
         self.click(754, 665)
         self.assertEqual(self.api.calls, [("custom", "file:///tmp/test.AppImage")])
+
+    def test_event_center(self):
+        self.api.data.update(
+            unread=1,
+            activity=[dict(title="Test", date="Today", detail="demo", unread=True)],
+        )
+        self.api.changed.emit()
+        self.click(77, 397)
+        self.assertEqual(self.window.property("page"), 5)
+        self.click(802, 51)
+        self.assertIn(("read", ""), self.api.calls)

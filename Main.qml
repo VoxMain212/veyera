@@ -52,6 +52,11 @@ ApplicationWindow {
         title: "Добавить папку в мониторинг"
         onAccepted: run("folder_add", selectedFolder.toString())
     }
+    FileDialog {
+        id: reputationFile
+        title: "Выберите файл для поиска по SHA-256"
+        onAccepted: confirm("vt", selectedFile.toString(), "Открыть VirusTotal в браузере? Сервис получит SHA-256, по которому можно определить известный ему файл. Содержимое и путь Veyera не отправляет.\n"+selectedFile.toString())
+    }
     function selectPath(url) {
         targetPath = url.toString();
         choice = 2;
@@ -59,7 +64,7 @@ ApplicationWindow {
     }
     onPageChanged: if (scroll)
         scroll.contentItem.contentY = 0
-    property var titles: ["Обзор", "Проверка", "История", "Карантин", "Настройки"]
+    property var titles: ["Обзор", "Проверка", "История", "Карантин", "Настройки", "События"]
     property color accent: "#ff586c"
     property color muted: "#aaa7b3"
     property color card: "#1c1c22"
@@ -125,7 +130,7 @@ ApplicationWindow {
                         color: "#131317"
                     }
                     padding: 14
-                    text: (summary.entry.original ? "Исходный путь: " + summary.entry.original + "\n" : "") + "Проверено ранее: " + (summary.entry.resumed || 0) + "   ·   Из кэша: " + (summary.entry.cached || 0) + "   ·   Исключено: " + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + "\n\nОбласть проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
+                    text: ((summary.entry.analysis||[]).length ? "Признаки риска · требуют проверки\n"+summary.entry.analysis.join("\n")+"\n\n" : "") + (summary.entry.original ? "Исходный путь: " + summary.entry.original + "\n" : "") + "Проверено ранее: " + (summary.entry.resumed || 0) + "   ·   Из кэша: " + (summary.entry.cached || 0) + "   ·   Исключено: " + (summary.entry.omitted || 0) + "\n" + (summary.entry.exceptions || []).join("\n") + "\n\nОбласть проверки\n" + (summary.entry.paths || []).join("\n") + "\n\nОбнаружения\n" + ((summary.entry.hits || []).map(h => h.signature + "  ·  " + h.path).join("\n") || "Нет записей") + "\n\nНедоступно при обходе: " + (summary.entry.skipped || 0) + "\n" + (summary.entry.unavailable || []).join("\n") + "\n\nЗакрытые каталоги служб вне области проверки: " + (summary.entry.excluded || []).length + "\n" + (summary.entry.excluded || []).join("\n") + "\n\nПредупреждения (до 30)\n" + ((summary.entry.warnings || []).join("\n") || "Нет записей")
                 }
             }
             Btn {
@@ -271,6 +276,11 @@ ApplicationWindow {
         onAccepted: selectPath(selectedFolder)
     }
     MessageDialog {
+        id: eventDetail
+        title: "Событие Veyera"
+        buttons: MessageDialog.Ok
+    }
+    MessageDialog {
         id: question
         buttons: MessageDialog.Yes | MessageDialog.No
         onAccepted: run(pending, value)
@@ -318,10 +328,10 @@ ApplicationWindow {
                         Image {
                             width: 20
                             height: 20
-                            source: "icons/" + ["home", "scan", "clock", "box", "settings"][index] + ".svg"
+                            source: "icons/" + ["home", "scan", "clock", "box", "settings", "radar"][index] + ".svg"
                         }
                         Txt {
-                            text: modelData
+                            text: modelData + (index===5 && s.unread ? "  ·  "+s.unread : "")
                             color: page === index ? accent : "#c3bfc9"
                             font.weight: page === index ? 600 : 500
                         }
@@ -351,7 +361,7 @@ ApplicationWindow {
                 font.weight: 600
             }
             Txt {
-                text: "Veyera  0.5.0   /   Linux"
+                text: "Veyera  0.6.0   /   Linux"
                 color: muted
                 font.pixelSize: 12
             }
@@ -372,6 +382,11 @@ ApplicationWindow {
                 font.weight: 650
                 font.letterSpacing: -.7
                 Layout.fillWidth: true
+            }
+            Btn {
+                visible: page===5 && !!s.unread
+                label: "Прочитать все"
+                onTapped: run("read")
             }
             Btn {
                 label: s.detected ? "Игра  ·  Пауза" : s.game ? "Игровой режим   •   Вкл" : "Игровой режим"
@@ -850,6 +865,68 @@ ApplicationWindow {
             ColumnLayout {
                 width: scroll.availableWidth
                 spacing: 12
+                Line {
+                    visible: page===5
+                    heading: "Поиск по SHA-256"
+                    detail: "VirusTotal · запрос только с вашего согласия"
+                    button: s.work ? "Подождите…" : "Выбрать файл"
+                    enabled: !s.work
+                    onTapped: reputationFile.open()
+                }
+                Panel {
+                    visible: (page===5 || page===3) && !!(s.ask && s.ask.path)
+                    implicitHeight: 138
+                    border.color: accent
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 16
+                        Txt {
+                            Layout.fillWidth: true
+                            text: "Решение по находке · "+(s.ask && s.ask.signature || "")
+                            font.weight: 600
+                        }
+                        Txt {
+                            Layout.fillWidth: true
+                            text: s.ask && s.ask.path || ""
+                            elide: Text.ElideMiddle
+                            color: muted
+                        }
+                        RowLayout {
+                            Btn {
+                                label: "В карантин"
+                                primary: true
+                                onTapped: confirm("isolate",s.ask.path,"Изолировать файл?\n"+s.ask.path)
+                            }
+                            Btn {
+                                label: "Оставить"
+                                onTapped: run("answer",s.ask.key)
+                            }
+                        }
+                    }
+                }
+                Title {
+                    visible: page===5
+                    text: s.unread ? "Непрочитанных событий · "+s.unread : "Журнал безопасности"
+                }
+                Line {
+                    visible: page===5 && !(s.activity||[]).length
+                    heading: "Пока нет событий"
+                    detail: "Здесь появятся проверки, предупреждения и решения"
+                }
+                Repeater {
+                    model: page===5 ? (s.activity||[]) : []
+                    delegate: Line {
+                        required property var modelData
+                        heading: (modelData.unread ? "●   " : "") + modelData.title
+                        detail: modelData.date+"   ·   "+modelData.detail
+                        border.color: modelData.unread ? "#763242" : "#302d34"
+                        button: "Открыть"
+                        onTapped: {
+                            eventDetail.text=modelData.title+"\n"+modelData.date+"\n\n"+modelData.detail;
+                            eventDetail.open();
+                        }
+                    }
+                }
                 Repeater {
                     model: page === 2 ? s.reports : []
                     delegate: Line {
@@ -984,6 +1061,61 @@ ApplicationWindow {
                     }
                 }
                 Title {
+                    visible: page===4
+                    text: "Контроль изменений"
+                }
+                Repeater {
+                    model: page===4 ? [
+                        ["burst","Массовые изменения","30 разных файлов за 10 секунд в папках мониторинга"],
+                        ["startup","Автозагрузка","Изменения ярлыков и служб systemd · каждые 15 секунд"],
+                        ["analysis","Анализ файлов","Признаки риска в программах и скриптах · без автоизоляции"]
+                    ] : []
+                    delegate: Line {
+                        required property var modelData
+                        heading: modelData[1]
+                        detail: modelData[2]
+                        button: s[modelData[0]] ? "Отключить" : "Включить"
+                        onTapped: run(modelData[0],s[modelData[0]] ? "off":"on")
+                    }
+                }
+                Title {
+                    visible: page===4
+                    text: "При обнаружении угрозы ClamAV"
+                }
+                Panel {
+                    visible: page===4
+                    implicitHeight: 105
+                    Column {
+                        x:16
+                        y:14
+                        spacing:10
+                        Row {
+                            spacing:8
+                            Repeater {
+                                model: ["Уведомить","Спросить","В карантин"]
+                                delegate: Btn {
+                                    required property int index
+                                    required property string modelData
+                                    property string option: ["notify","ask","quarantine"][index]
+                                    label:modelData
+                                    primary: option===(s.reaction||"notify")
+                                    onTapped: {
+                                        if(index===2)
+                                            confirm("reaction",option,"Автоматически перемещать находки ClamAV из папок мониторинга в карантин? Возможны ложные срабатывания.");
+                                        else
+                                            run("reaction",option);
+                                    }
+                                }
+                            }
+                        }
+                        Txt {
+                            color:muted
+                            font.pixelSize:12
+                            text: "Автоизоляция действует только при фоновой проверке папок"
+                        }
+                    }
+                }
+                Title {
                     visible: page === 4
                     text: "Проверки и исключения"
                 }
@@ -1100,7 +1232,15 @@ ApplicationWindow {
                     visible: page === 4
                     heading: s.onAccess ? "Службы ClamAV запущены" : "Системная защита не активна"
                     detail: "Отдельные службы · постоянно в памяти · без игровой паузы"
-                    button: s.onAccess ? "Как отключить" : "Как включить"
+                    enabled: !s.work
+                    button: s.work ? "Подождите…" : s.onAccess ? "Отключить" : "Включить"
+                    onTapped: confirm("polkit",s.onAccess ? "off":"on",s.onAccess ? "Остановить системную защиту Veyera и отключить её автозапуск?" : "Настроить системные службы через Polkit? Будут записаны конфигурация Veyera и две службы с автозапуском. Может потребоваться несколько подтверждений. Включая подпапки до 512 МиБ на файл.\n"+(s.folders||[]).join("\n"))
+                }
+                Line {
+                    visible: page===4
+                    heading: "Ручная настройка"
+                    detail: "Скопировать команду для проверки в терминале"
+                    button: "Скопировать"
                     onTapped: confirm("access",s.onAccess ? "off" : "on",s.onAccess ? "Скопировать команду остановки системной защиты Veyera?" : "Скопировать команду для терминала? Нужны права администратора. ClamAV будет блокировать обнаруженные угрозы при открытии файлов до 512 МиБ. Список папок фиксируется при настройке и включает подпапки.\n"+(s.folders || []).join("\n"))
                 }
                 Title {

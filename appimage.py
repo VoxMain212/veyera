@@ -58,6 +58,7 @@ def approved(row):
             for k in (
                 "errors",
                 "warnings",
+                "analysis",
                 "skipped",
                 "omitted",
                 "limits",

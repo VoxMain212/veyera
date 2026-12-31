@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 app="$HOME/.local/share/veyra"
 menu="$HOME/.local/share/applications"
 mkdir -p "$app/icons" "$menu"
-install -m 644 access.py appimage.py preferences.py events.py tray.py planner.py Main.qml engine.py main.py guard.py power.py LICENSE "$app/"
+install -m 644 security.py access.py appimage.py preferences.py events.py tray.py planner.py Main.qml engine.py main.py guard.py power.py LICENSE "$app/"
 install -m 644 icons/*.svg "$app/icons/"
 cat > "$menu/io.github.VoxMain212.Veyra.desktop" <<DESKTOP
 [Desktop Entry]

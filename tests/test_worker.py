@@ -224,3 +224,31 @@ class TestWorker(unittest.TestCase):
         row = engine.read(next(self.reports.glob("*.json")))
         self.assertTrue(row["hits"], row)
         self.assertNotIn("appimage", row)
+
+    def test_auto_quarantine_detection(self):
+        preferences.put("reaction", "quarantine")
+        self.sample.write_bytes(b"Veyera benign diagnostic marker" + b" ." * 50)
+        engine.run("downloads", [str(self.sample)])
+        row = engine.read(next(self.reports.glob("*.json")))
+        self.assertTrue(row["hits"][0].get("isolated"), row)
+        self.assertFalse(self.sample.exists())
+        engine.restore(next(engine.VAULT.glob("*.json")).stem)
+        self.assertTrue(self.sample.exists())
+
+    def test_request_decision(self):
+        preferences.put("reaction", "ask")
+        self.sample.write_bytes(b"Veyera benign diagnostic marker" + b" ." * 50)
+        engine.run("downloads", [str(self.sample)])
+        row = engine.read(next(self.reports.glob("*.json")))
+        self.assertTrue(row["hits"][0]["ask"])
+        self.assertTrue(self.sample.exists())
+
+    def test_risk_only(self):
+        preferences.put("reaction", "quarantine")
+        file = self.drive / "invoice.pdf.exe"
+        file.write_bytes(b"MZ" + b" ." * 100)
+        engine.run("downloads", [str(file)])
+        row = engine.read(next(self.reports.glob("*.json")))
+        self.assertTrue(row["analysis"])
+        self.assertFalse(row["hits"])
+        self.assertTrue(file.exists())

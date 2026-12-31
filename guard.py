@@ -11,6 +11,7 @@ from pathlib import Path
 import engine as e
 import power
 import preferences as pref
+import security
 
 UNIT = "veyra-downloads.service"
 DIRECTORY = e.HOME / "Downloads"
@@ -154,7 +155,7 @@ class Watches:
                 if folder.resolve() != folder or folder.is_relative_to(e.ROOT):
                     self.failed.add(folder)
                     continue
-                mask = MASK | 0x01000000 | 0x02000000  # ONLYDIR, DONT_FOLLOW
+                mask = MASK | 0x40 | 0x01000000 | 0x02000000  # ONLYDIR, DONT_FOLLOW
                 if self.recursive:
                     mask |= 0x100 | 0x40  # CREATE, MOVED_FROM
                 wd = LIB.inotify_add_watch(self.fd, os.fsencode(folder), mask)
@@ -175,7 +176,7 @@ class Watches:
             except (OSError, RuntimeError):
                 self.failed.add(folder)
 
-    def drain(self, pending):
+    def drain(self, pending, burst=None):
         data = os.read(self.fd, 65536)
         pos = 0
         rebuild = False
@@ -195,6 +196,12 @@ class Watches:
             if wd not in self.dirs or not name:
                 continue
             path = self.dirs[wd] / name
+            if (
+                burst is not None
+                and not mask & 0x40000000
+                and mask & (0x8 | 0x80 | 0x40)
+            ):
+                burst.observe(path, time.monotonic())
             if mask & 0x40000000:
                 if self.recursive and mask & (0x100 | 0x80):
                     self.attach(path, pending)
@@ -212,6 +219,7 @@ def monitor():
     child = None
     due = time.monotonic() + 2
     watches = None
+    burst = security.Burst()
     rebuild = True
 
     def save():
@@ -244,7 +252,7 @@ def monitor():
         if select.select([watches.fd], [], [], wait)[0]:
             if not pending:
                 due = time.monotonic() + 2
-            rebuild = watches.drain(pending)
+            rebuild = watches.drain(pending, burst if pref.get("burst") else None)
             save()
         if watches.failed and time.monotonic() >= retry:
             rebuild = True

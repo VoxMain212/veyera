@@ -103,3 +103,45 @@ def commands(folders):
             f"sudo systemctl enable --now {SERVICE}",
         ]
     )
+
+
+def switch(enable, folders):
+    """Only request Polkit for fixed system files and service names."""
+
+    def authorize(args, content=None):
+        subprocess.run(
+            ["/usr/bin/pkexec", "--disable-internal-agent", *args],
+            input=content,
+            text=True,
+            stdout=subprocess.DEVNULL,
+            check=True,
+            timeout=180,
+        )
+
+    ctl = "/usr/bin/systemctl"
+    if not enable:
+        authorize([ctl, "disable", "--now", SERVICE])
+        authorize([ctl, "stop", DAEMON])
+        return
+    if active():
+        raise ValueError("Сначала отключите защиту")
+    for name, content in templates(folders).items():
+        target = Path(name)
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError("Недопустимый путь конфигурации")
+        if not target.exists() or target.read_text() != content:
+            authorize(["/usr/bin/tee", name], content)
+    authorize([ctl, "daemon-reload"])
+    authorize([ctl, "enable", "--now", SERVICE])
+
+
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1] not in ("on", "off"):
+        sys.exit(2)
+    try:
+        switch(sys.argv[1] == "on", sys.argv[2:])
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        print(str(err), file=sys.stderr)
+        sys.exit(1)

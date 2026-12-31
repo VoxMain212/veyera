@@ -377,7 +377,8 @@ ApplicationWindow {
                         Image {
                             width: 20
                             height: 20
-                            source: "icons/" + ["home", "scan", "clock", "box", "settings", "radar", "pc"][index] + ".svg"
+                            fillMode: Image.PreserveAspectFit
+                            source: "icons/" + ["home", "scan", "clock", "box", "settings", "events", "pc"][index] + ".svg"
                         }
                         Txt {
                             text: modelData + (index===5 && s.unread ? "  ·  "+s.unread : "")
